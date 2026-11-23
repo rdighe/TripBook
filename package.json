@@ -6,6 +6,10 @@
     "build": "node tools/build.mjs",
     "trip": "node tools/trip.mjs",
     "deploy:web": "npm run build && node tools/deploy-web.mjs",
-    "deploy:server": "cd server && wrangler deploy"
+    "deploy:server": "cd server && wrangler deploy",
+    "import": "node tools/import-trip.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.166.0"
   }
 }

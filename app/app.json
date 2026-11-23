@@ -16,7 +16,8 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "TripBook uses Face ID to keep your trips private."
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.rohanatstanford.tripbook",
@@ -47,7 +48,9 @@
           "icon": "./assets/icon.png",
           "color": "#ff5a36"
         }
-      ]
+      ],
+      "expo-web-browser",
+      "expo-apple-authentication"
     ],
     "runtimeVersion": {
       "policy": "appVersion"

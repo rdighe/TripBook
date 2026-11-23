@@ -1,7 +1,8 @@
 // TripBook iOS app: a native shell around the bundled TripBook web app (app/web/bundle.js).
-// Native extras: Face ID lock, local reminders, viewing/sharing PDFs and files, opening links in the right app.
+// Native extras: Google and Apple sign-in, Face ID lock, local reminders, viewing/sharing PDFs and files, the share sheet
+// for invites, and opening links in the right app.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Modal, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -10,11 +11,15 @@ import * as Notifications from 'expo-notifications';
 import * as FS from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as SplashScreen from 'expo-splash-screen';
+import * as WebBrowser from 'expo-web-browser';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import html from './web/bundle';
 
 // The page runs at this origin so storage, crypto and document downloads work. The HTML itself is bundled,
 // so the app opens offline. Keep in sync with server/wrangler.toml (the tripbook Worker).
 const BASE_URL = 'https://tripbook.rohandighe1.workers.dev/';
+const API = BASE_URL.replace(/\/$/, '');
+const AUTH_RETURN = 'tripbook://auth';
 const LOCK_AFTER_MS = 60 * 1000; // ask for Face ID again after a minute in the background
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -45,11 +50,34 @@ async function scheduleReminders(items) {
   }
 }
 
+// Google: the server runs the OAuth flow in the system browser (Google blocks sign-in inside web views) and
+// returns to tripbook://auth#token=… (server/auth.js). Apple: native sheet, then the server verifies the token.
+async function signInGoogle() {
+  const res = await WebBrowser.openAuthSessionAsync(`${API}/api/auth/google/start?redirect=${encodeURIComponent(AUTH_RETURN)}`, AUTH_RETURN);
+  if (res.type !== 'success') return null;
+  const p = new URLSearchParams(res.url.split('#')[1] || '');
+  if (!p.get('token')) throw new Error(p.get('error') || 'Sign-in failed; try again');
+  return { token: p.get('token'), email: p.get('email') || '', name: p.get('name') || '' };
+}
+async function signInApple() {
+  let c;
+  try { c = await AppleAuthentication.signInAsync({ requestedScopes: [AppleAuthentication.AppleAuthenticationScope.EMAIL, AppleAuthentication.AppleAuthenticationScope.FULL_NAME] }); }
+  catch (e) { if (e?.code === 'ERR_REQUEST_CANCELED') return null; throw e; }
+  if (!c.identityToken) throw new Error('Apple sign-in failed; try again');
+  const r = await fetch(`${API}/api/auth/apple`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identityToken: c.identityToken, givenName: c.fullName?.givenName || '' }) });
+  const b = await r.json().catch(() => null);
+  if (!r.ok || !b?.token) throw new Error(b?.error || 'Apple sign-in failed; try again');
+  return b;
+}
+
 export default function App() {
   const [locked, setLocked] = useState(false);
   const [checking, setChecking] = useState(true);
   const [viewer, setViewer] = useState(null); // { uri, name }
   const hasTrip = useRef(false);
+  const web = useRef(null);
+  const send = (fn, arg) => web.current?.injectJavaScript(`window.${fn} && window.${fn}(${JSON.stringify(arg)}); true;`);
   const bgAt = useRef(0);
 
   const unlock = useCallback(async () => {
@@ -72,7 +100,11 @@ export default function App() {
       if (s === 'background') bgAt.current = Date.now();
       if (s === 'active' && hasTrip.current && bgAt.current && Date.now() - bgAt.current > LOCK_AFTER_MS) { setLocked(true); unlock(); }
     });
-    return () => sub.remove();
+    // Invite links opened on the phone: tripbook://join/<code> or https://…/join/<code>.
+    const onUrl = ({ url }) => { const m = /\/join\/([a-f0-9]{8,40})/.exec(url || ''); if (m) web.current?.injectJavaScript(`localStorage.setItem('tb:join', ${JSON.stringify(m[1])}); location.replace('/'); true;`); };
+    Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
+    const linkSub = Linking.addEventListener('url', onUrl);
+    return () => { sub.remove(); linkSub.remove(); };
   }, [unlock]);
 
   const onMessage = useCallback(async e => {
@@ -80,6 +112,13 @@ export default function App() {
     try {
       if (m.type === 'unlocked' && !hasTrip.current) { hasTrip.current = true; await FS.writeAsStringAsync(FS.documentDirectory + 'has-trip', '1'); }
       if (m.type === 'reminders' && Array.isArray(m.items)) await scheduleReminders(m.items);
+      if (m.type === 'signin') {
+        try {
+          const s = m.provider === 'apple' ? (Platform.OS === 'ios' ? await signInApple() : null) : await signInGoogle();
+          if (s) send('tbSignedIn', s);
+        } catch (err) { send('tbSignInError', String(err?.message || err)); }
+      }
+      if (m.type === 'share') await Share.share({ message: m.message, url: m.url, title: m.title });
       if (m.type === 'open') {
         const uri = await writeTemp(m.name, m.b64);
         if (/pdf|image|text/.test(m.mime)) setViewer({ uri, name: m.name });
@@ -102,6 +141,7 @@ export default function App() {
       <StatusBar style="dark" />
       <View style={styles.fill}>
         <WebView
+          ref={web}
           source={{ html, baseUrl: BASE_URL }}
           originWhitelist={['*']}
           onMessage={onMessage}

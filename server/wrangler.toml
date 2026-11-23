@@ -12,3 +12,9 @@ database_id = "12649a77-afd8-4169-b489-16c4c2cdd2c2"
 [[kv_namespaces]]
 binding = "SITE"
 id = "f9cc7f8deab249b9be39d01e35565500"
+
+[vars]
+APP_SCHEMES = "tripbook"
+APPLE_BUNDLE_IDS = "com.rohanatstanford.tripbook"
+# GOOGLE_CLIENT_ID is set here once created; GOOGLE_CLIENT_SECRET and AUTH_SESSION_SECRET are Worker secrets.
+GOOGLE_CLIENT_ID = ""

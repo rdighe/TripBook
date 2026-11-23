@@ -1,50 +1,43 @@
 # TripBook
 
-A private, Wanderlog-style trip planner for friends and family: itinerary with map, reservations with tickets and booking emails, budget, places to visit, to-dos, and live sync between everyone on a trip. It runs as an iPhone app (TestFlight) and as a website.
+A Wanderlog-style trip planner for friends and family: sign in with Google or Apple, plan trips (itinerary with map, reservations with tickets and booking emails, budget, places to visit, to-dos), and invite tripmates by link as editors or viewers. Changes sync live between everyone on a trip. It runs as an iPhone app (TestFlight) and as a website.
 
-**Everything is end-to-end encrypted.** Each trip is encrypted with its own password (AES-256-GCM, key from PBKDF2-SHA256 with 600k iterations). The website, the app and the sync server only ever see encrypted data.
-
-- Website: https://tripbook.rohandighe1.workers.dev
+- Website and API: https://tripbook.rohandighe1.workers.dev
 - Expo project: `@foodscape/tripbook`. iOS bundle ID: `com.rohanatstanford.tripbook`.
 
 ## How it fits together
 
 | Folder | What it is |
 |---|---|
-| `web/` | The app UI: a single `index.html` (plus a service worker, manifest and icons). |
-| `trips/<name>/` | One folder per trip: `trip.enc.json` (encrypted trip) and `docs/*.enc` (encrypted PDFs). |
-| `tools/trip.mjs` | Creates, decrypts and encrypts trips. |
-| `tools/build.mjs` | Inlines Leaflet and every encrypted trip into `index.html`, writes `dist/` (website) and `app/web/bundle.js` (iOS app). |
+| `web/` | The app UI: a single `index.html` (sign-in, My trips, the trip planner), plus a service worker, manifest and icons. |
+| `server/` | One Cloudflare Worker: Google/Apple sign-in (`auth.js`, same flow as WineTracker), the trips API (`api.js`), the website (from Workers KV), and the legacy sync (`legacy.js`). Data lives in D1 (`schema.sql`). |
+| `app/` | The Expo iOS app: a native shell around the bundled web app. It adds native Google/Apple sign-in, Face ID, reminders, PDF viewing and the share sheet. |
+| `tools/build.mjs` | Inlines Leaflet into `index.html` and writes `dist/` (website) and `app/web/bundle.js` (iOS app). |
 | `tools/deploy-web.mjs` | Uploads `dist/` to the website. |
-| `server/` | The Cloudflare Worker that serves the website (from Workers KV) and runs live sync (D1 database). |
-| `app/` | The Expo iOS app: a native shell around the bundled web app that adds Face ID, reminders and PDF viewing. |
+| `tools/import-trip.mjs` | Imports a trip from `trips/<name>/trip.json` into someone's account (with its PDFs). |
+| `tools/trip.mjs` | Encrypts and decrypts the trip files kept in `trips/`. Plaintext `trip.json` and `docs-src/` are git-ignored. |
 
-Signing in: you enter your **name** and the trip **password**. The app tries the password against every trip and opens the one it unlocks. Each device remembers unlocked trips; **🧳 Trips** switches between them, adds another trip, or locks one.
+**Accounts and trips:** each trip has an owner, editors and viewers (`tb_members`). Invite links (`/join/<code>`, valid for 30 days) add people as editors or viewers. Each device uploads its changes (added stops, expenses, to-dos, notes, order) to `tb_states`, and every device merges everyone's. Each change records who made it.
 
-Every change (stops, places, expenses, to-dos, notes) records who made it and when. Changes sync live through the server, encrypted with a per-trip `syncKey` that lives inside the encrypted trip.
+**Server settings:**
+- `AUTH_SESSION_SECRET` (secret): signs sessions. Already set.
+- `GOOGLE_CLIENT_ID` (var in `server/wrangler.toml`) and `GOOGLE_CLIENT_SECRET` (secret) come from a Google Cloud OAuth "Web application" client, with redirect URI `https://tripbook.rohandighe1.workers.dev/api/auth/google/callback`.
+- `APPLE_BUNDLE_IDS` (var): the app's bundle ID, for Sign in with Apple.
 
 ## Common tasks
 
 Plaintext `trip.json` and `docs-src/` are git-ignored. **Never commit them.**
 
-**Add a trip**
+**Import a prepared trip into someone's account** (they must have signed in once)
 ```sh
-TRIP_PASSWORD='choose-one' npm run trip -- new paris-2027 "Paris · May 2027" "Rohan,Chandani"
-# edit trips/paris-2027/trip.json (and drop PDFs into trips/paris-2027/docs-src/), then:
-TRIP_PASSWORD='choose-one' npm run trip -- encrypt paris-2027
-```
-
-**Edit a trip**
-```sh
-TRIP_PASSWORD='…' npm run trip -- decrypt south-africa   # trips/south-africa/trip.json + docs-src/
-# edit
-TRIP_PASSWORD='…' npm run trip -- encrypt south-africa
+TRIP_PASSWORD='…' npm run trip -- decrypt south-africa
+node tools/import-trip.mjs south-africa you@gmail.com partner@gmail.com:editor
 ```
 
 **Publish website changes** (needs `wrangler` and a Cloudflare API token)
 ```sh
 npm run deploy:web       # build + upload the site
-npm run deploy:server    # only when server/worker.js changes
+npm run deploy:server    # when anything in server/ changes (and apply schema.sql with wrangler d1 execute)
 ```
 
 **Publish to the iPhone app**
@@ -70,4 +63,4 @@ When prompted: sign in to Expo (`foodscape`) and your Apple ID, **reuse** the ex
 - `days[].stops[]`: `type` (flight/lodging/car/transfer/safari/activity/garden/food/idea/info), `time`, `title`, `note`, `place`, `res`, `next`, `flag`, `status` (`pending`/`idea`), `tz` (override)
 - `recommendations[]`: Claude's ✨ ideas (`date`, `after`, `title`, `time`, `place`, `note`)
 - `reservations[]`: booking cards (`emails: [{label, date, url}]`), `docs[]`: `{id, title, res}`, where `id` is the PDF's file name in `docs-src/`
-- `budget[]`, `unbudgeted`, `todos`, `tips`, `route`, `diet`, `emailOwner`, `syncUrl`, `syncKey`
+- `budget[]`, `unbudgeted`, `todos`, `tips`, `route`, `diet`, `emailOwner`
