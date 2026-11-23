@@ -127,7 +127,9 @@ async function apiFetch(path, opt = {}) {
   if (!r.ok) throw new Error(body.error || "Couldn't reach TripBook. Check your connection and try again.");
   return body;
 }
-function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace(BASE); }
+/* On foodscape.blog, /travel/ is the sign-in page shared with FlightView (same account, same stored session). */
+const HOSTED = !NATIVE && API !== '' && /^\/travel\//.test(BASE);
+function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace(HOSTED ? '/travel/' : BASE); }
 const go = (q = '') => location.assign(BASE + q);
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
@@ -260,7 +262,7 @@ addEventListener('DOMContentLoaded', () => {
   else if (h.get('error')) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => window.tbSignInError(h.get('error')), 0); }
   const m = location.pathname.match(/\/join\/([a-f0-9]{8,40})/); if (m) { LS.set('tb:join', m[1]); history.replaceState(null, '', BASE); }
   if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE }).catch(() => {});
-  if (!session()) return showSignIn();
+  if (!session()) return HOSTED ? location.replace('/travel/?next=tripbook') : showSignIn();
   const join = LS.get('tb:join'); if (join) return showJoin(join);
   const trip = new URLSearchParams(location.search).get('trip');
   if (trip && /^[a-f0-9]{8,32}$/.test(trip)) return openTrip(trip);
