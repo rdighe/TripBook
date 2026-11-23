@@ -96,7 +96,7 @@ function legHTML(s, nxt) {
 
 /* ---------- photos ---------- */
 const SHARED = () => PEOPLE.length > 1;
-const aiMark = (cls = '') => `<span class="marker ai ${cls}" title="Suggested by the assistant">${ic('sparkle', 'xs')}</span>`;
+const aiMark = (cls = '') => `<span class="marker ai ${cls}" title="Suggested by TripBook assistant">${ic('sparkle', 'xs')}</span>`;
 const photoName = s => { const p = TRIP.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
 const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
 const tagFrom = desc => { if (!desc) return ''; const t = desc.split(/ (in|near|on|at|of) /)[0]; return t.length > 34 ? '' : cap(t); };
@@ -159,7 +159,7 @@ const app = $('#app');
 const TAB_IC = { overview: 'grid', itinerary: 'calendar', explore: 'compass', budget: 'wallet', menu: 'more' }, TAB_L = { budget: 'Budget', menu: 'More' };
 app.innerHTML = `<div class="ambient" id="ambient" aria-hidden="true"></div><div class="trip-layout"><main class="main" id="main"></main><aside class="mapcol" id="mapcol"></aside></div>
   <div class="fabs no-print">
-    <button class="fab ai" data-fab="ai" aria-label="Ask the trip assistant">${ic('sparkle')}</button>
+    <button class="fab ai" data-fab="ai" aria-label="Ask TripBook assistant">${ic('sparkle')}</button>
     <button class="fab map-fab" data-fab="map" aria-label="Open the map">${ic('map')}</button>
     ${CAN_EDIT ? `<button class="fab edit-only" data-fab="add" aria-label="Add to the trip">${ic('plus')}</button>` : ''}
   </div>
@@ -263,7 +263,7 @@ function stopHTML(d, di, s) {
   const marker = sug ? aiMark() : s.type === 'note' ? `<span class="marker ghost">${ic('note', 'xs')}</span>` : s._n ? `<span class="marker" style="background:${d.color};color:${d.color}"><span style="color:#fff">${s._n}</span></span>` : `<span class="marker ghost">${ic(KIND_ICON[s.type] || 'pin', 'xs')}</span>`;
   const name = photoName(s), near = p && !p.world ? p : null, photo = wantsPhoto(s) && !PRIVATE ? photoSlot(name, near) : '';
   return `<button class="card place${sug ? ' suggest' : ''}${sel ? ' sel' : ''}" data-stop="${di}|${s.key}"><span class="body">
-      ${sug ? '<span class="caps">Suggested by the assistant</span>' : ''}<span class="nm">${marker}<span>${esc(s.title)}</span></span>
+      ${sug ? '<span class="caps">TripBook assistant</span>' : ''}<span class="nm">${marker}<span>${esc(s.title)}</span></span>
       ${s.time && !sug ? `<span class="info">${ic('clock', 'sm')}${esc(s.time)}</span>` : ''}
       ${s.note ? `<span class="note">${esc(s.note)}</span>` : ''}
       <span class="tags">${s.status === 'pending' ? '<span class="tag warn">Not confirmed</span>' : ''}${s.flag ? `<span class="tag warn">${esc(s.flag.length > 40 ? s.flag.slice(0, 38) + '…' : s.flag)}</span>` : ''}${r && !PRIVATE && r.conf ? `<span class="tag">${ic(KIND_ICON[r.kind] || 'ticket', 'xs')}&nbsp;${esc(r.conf)}</span>` : ''}${wantsPhoto(s) ? tagSlot(name, near) : ''}</span>
@@ -333,7 +333,7 @@ function dayRouteUrl(di) {
 async function dayMenu(di) {
   const url = dayRouteUrl(di);
   const a = await actionSheet(fmtShort(TRIP.days[di].date), [{ label: 'Show on map', icon: 'map', value: 'map' }, ...(url ? [{ label: 'Open route in Google Maps', icon: 'dir', value: 'gm' }] : []),
-    ...(CAN_EDIT ? [{ label: 'Suggest things to do', icon: 'sparkle', value: 'ideas', sub: 'Ideas from the assistant, added as suggestions' }, { label: 'Optimize route', icon: 'route', value: 'opt', sub: 'Shortest order between the first and last place' }, { label: 'Add a note', icon: 'note', value: 'note' }] : [])]);
+    ...(CAN_EDIT ? [{ label: 'Suggest things to do', icon: 'sparkle', value: 'ideas', sub: 'Ideas from TripBook assistant, added as suggestions' }, { label: 'Optimize route', icon: 'route', value: 'opt', sub: 'Shortest order between the first and last place' }, { label: 'Add a note', icon: 'note', value: 'note' }] : [])]);
   if (a === 'map') openMap(di);
   if (a === 'gm') openExternal(url);
   if (a === 'opt') optimizeDay(di);
@@ -343,7 +343,7 @@ async function dayMenu(di) {
 /* Ask the assistant for a few things to do on one day and add them to it as suggestions (with map pins when found). */
 async function suggestForDay(di) {
   const d = TRIP.days[di], near = dayStops(di).filter(s => s.status !== 'claude').map(s => posOf(s)?.name || s.title).slice(0, 6).join('; ');
-  toast('Asking the assistant…');
+  toast('Asking TripBook assistant…');
   try {
     const r = await apiFetch(`/api/trips/${TRIP_ID}/assist`, { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', text: `Suggest 3 specific things to do on ${fmtShort(d.date)}${dayTitle(d) ? ' (' + dayTitle(d) + ')' : ''} that fit around what's already planned that day: ${near || 'nothing yet'}. Keep them close to those places. List each in places.` }] }) });
     const places = (r.places || []).slice(0, 4); if (!places.length) return toast('No suggestions this time; try again');
@@ -513,7 +513,7 @@ function openMap(di = mapDay) {
   const sheet = () => `<div class="sheet-grab"></div><div class="chips-row"><button class="chip" data-mday="-1" aria-pressed="${mapDay < 0}">All days</button>${TRIP.days.map((d, j) => `<button class="chip" data-mday="${j}" aria-pressed="${mapDay === j}"><span class="dot" style="background:${d.color}"></span>${dayName(d.date)}</button>`).join('')}</div><div class="map-cards">${cards()}</div>`;
   ov.innerHTML = `<div id="mapHost" style="position:absolute;inset:0"></div>
     <button class="map-btn" data-mapclose style="left:16px;top:calc(14px + var(--safe-t))" aria-label="Close map">${ic('chev-l')}</button>
-    <button class="map-btn" data-mapai style="right:16px;top:calc(14px + var(--safe-t))" aria-label="Ask the assistant">${ic('sparkle')}</button>
+    <button class="map-btn" data-mapai style="right:16px;top:calc(14px + var(--safe-t))" aria-label="Ask TripBook assistant">${ic('sparkle')}</button>
     <button class="map-btn" data-mapfit style="right:16px;top:calc(78px + var(--safe-t))" aria-label="Show everything">${ic('layers')}</button>
     <button class="map-btn" data-locate style="right:16px;bottom:calc(196px + var(--safe-b))" aria-label="Show my location">${ic('locate')}</button>
     <div class="map-sheet">${sheet()}</div>`;
@@ -771,7 +771,7 @@ function vExplore() {
     f.onsubmit = e => { e.preventDefault(); ask(ta.value); };
     const inp = $('#exploreAdd'); if (inp) attachSearch(inp, v => savePlace(v));
   });
-  return `<section class="band"><div class="ai-card"><span class="ai-badge">${ic('sparkle', 'lg')}</span><div><h2 class="h-m">Ask about this trip</h2><p class="t-sub muted" style="margin:2px 0 0">Ideas, gaps in the plan, places near where you’re staying.</p></div></div>
+  return `<section class="band"><div class="ai-card"><span class="ai-badge">${ic('sparkle', 'lg')}</span><div><h2 class="h-m">TripBook assistant</h2><p class="t-sub muted" style="margin:2px 0 0">Ideas, gaps in the plan, places near where you’re staying.</p></div></div>
       <div class="chat" id="chat">${chat.map(msgHTML).join('')}${asking ? '<div class="msg it muted">Thinking…</div>' : ''}</div>
       ${!chat.length ? `<div class="prompts">${PROMPTS.map(p => `<button class="chip" data-ask="${esc(p)}">${esc(p)}</button>`).join('')}</div>` : ''}
       <form class="composer" id="ask"><textarea class="field" name="q" rows="1" placeholder="Ask anything about the trip" aria-label="Your question"></textarea><button class="send" ${asking ? 'disabled' : ''} aria-label="Send">${ic('send')}</button></form>

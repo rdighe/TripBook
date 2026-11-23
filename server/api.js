@@ -303,7 +303,7 @@ function tripContext(doc, E) {
   return lines.join('\n').slice(0, 16000);
 }
 async function assist(env, tripId, me, b) {
-  if (!env.GEMINI_API_KEY) return err(503, "The trip assistant isn't set up yet");
+  if (!env.GEMINI_API_KEY) return err(503, "TripBook assistant isn't set up yet");
   const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-12)
     .map(m => ({ role: m.role === 'model' ? 'model' : 'user', parts: [{ text: String(m.text || '').slice(0, 2000) }] }))
     .filter(m => m.parts[0].text);
@@ -325,9 +325,9 @@ async function assist(env, tripId, me, b) {
     })
   });
   const out = await r.json().catch(() => ({}));
-  if (!r.ok) { console.error('assist', r.status, JSON.stringify(out).slice(0, 300)); return err(502, 'The assistant is unavailable right now; try again'); }
+  if (!r.ok) { console.error('assist', r.status, JSON.stringify(out).slice(0, 300)); return err(502, 'TripBook assistant is unavailable right now; try again'); }
   let parsed = {}; try { parsed = JSON.parse(out.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '{}'); } catch {}
-  if (!parsed.answer) return err(502, 'The assistant had no answer; try rephrasing');
+  if (!parsed.answer) return err(502, 'TripBook assistant had no answer; try rephrasing');
   return json({ answer: String(parsed.answer).slice(0, 6000), places: (parsed.places || []).slice(0, 8) });
 }
 
