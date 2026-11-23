@@ -17,6 +17,9 @@ id = "f9cc7f8deab249b9be39d01e35565500"
 APP_SCHEMES = "tripbook"
 # Other sites that host the web app (CORS for the API, and where Google sign-in may return to).
 ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog"
+# Google sign-in from these sites returns through the site's own page, so Google's screen names that site.
+# Each page must be listed as an authorized redirect URI on the Google OAuth client.
+GOOGLE_RETURN_PAGES = "https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/"
 APPLE_BUNDLE_IDS = "com.rohanatstanford.tripbook"
 # GOOGLE_CLIENT_ID is set here once created; GOOGLE_CLIENT_SECRET and AUTH_SESSION_SECRET are Worker secrets.
 GOOGLE_CLIENT_ID = "35395153246-3egvfbksbl1qhbpl3ipik2b59l4vcc60.apps.googleusercontent.com"

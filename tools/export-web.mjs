@@ -11,6 +11,9 @@ const dest = process.argv[2] ? resolve(process.argv[2]) : null;
 if (!dest) { console.error('usage: node tools/export-web.mjs <folder>'); process.exit(1); }
 if (!existsSync(join(DIST, 'index.html'))) { console.error('Build first: npm run build'); process.exit(1); }
 mkdirSync(dest, { recursive: true });
-const files = readdirSync(DIST).filter(f => f !== '_headers' && statSync(join(DIST, f)).isFile());
+const files = readdirSync(DIST).filter(f => f !== '_headers' && f !== 'google-return.html' && statSync(join(DIST, f)).isFile());
 for (const f of files) copyFileSync(join(DIST, f), join(dest, f));
+// Google sign-in returns to <folder>/auth/ (see GOOGLE_RETURN_PAGES in server/wrangler.toml).
+mkdirSync(join(dest, 'auth'), { recursive: true });
+copyFileSync(join(DIST, 'google-return.html'), join(dest, 'auth', 'index.html')); files.push('auth/index.html');
 console.log(`Copied ${files.length} files to ${dest}: ${files.join(', ')}`);

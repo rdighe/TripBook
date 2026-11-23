@@ -83,14 +83,28 @@ export function isAllowedRedirect(redirect, env, selfOrigin) {
 const back = (redirect, params) => Response.redirect(`${redirect.split('#')[0]}#${new URLSearchParams(params)}`, 302);
 const text = (msg, status = 400) => new Response(msg, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 
+/* Where Google sends people back after they pick an account. Google's sign-in screen names that site ("to continue to
+   foodscape.blog"), so sign-ins from a site in GOOGLE_RETURN_PAGES ("<app origin>=<return page>, …") come back through
+   that site's small return page (web/google-return.html), which hands the result straight to googleCallback below.
+   Each return page must also be an authorized redirect URI on the Google OAuth client. */
+function returnPageFor(redirect, env, selfOrigin) {
+  let origin; try { origin = new URL(redirect).origin; } catch { origin = ''; }
+  for (const pair of (env.GOOGLE_RETURN_PAGES || '').split(',')) {
+    const [o, page] = pair.split('=').map(s => s && s.trim());
+    if (o && page && o === origin) return page;
+  }
+  return `${selfOrigin}/api/auth/google/callback`;
+}
+
 export async function googleStart(req, env, url) {
   const redirect = url.searchParams.get('redirect') || '';
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return text('Google sign-in is not set up yet.', 503);
   if (!isAllowedRedirect(redirect, env, url.origin)) return text('That return address is not allowed.');
   const nonce = b64u(crypto.getRandomValues(new Uint8Array(16)));
   const now = Math.floor(Date.now() / 1000);
-  const state = await signJwt(env.AUTH_SESSION_SECRET, { iss: SESSION_ISSUER, aud: 'tripbook-google-state', redirect, nonce, iat: now, exp: now + STATE_TTL });
-  const params = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/api/auth/google/callback`, response_type: 'code',
+  const ru = returnPageFor(redirect, env, url.origin);
+  const state = await signJwt(env.AUTH_SESSION_SECRET, { iss: SESSION_ISSUER, aud: 'tripbook-google-state', redirect, ru, nonce, iat: now, exp: now + STATE_TTL });
+  const params = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: ru, response_type: 'code',
     scope: 'openid email profile', state, nonce, prompt: 'select_account' });
   return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`, 302);
 }
@@ -105,7 +119,7 @@ export async function googleCallback(req, env, url) {
     const code = url.searchParams.get('code');
     if (!code) return back(st.redirect, { error: 'Google returned no code' });
     const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: `${url.origin}/api/auth/google/callback`, grant_type: 'authorization_code' }) });
+      body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: st.ru || `${url.origin}/api/auth/google/callback`, grant_type: 'authorization_code' }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.id_token) throw new Error('token exchange failed: ' + (body.error || r.status));
     // The ID token came straight from Google's token endpoint over TLS, which OpenID Connect accepts
