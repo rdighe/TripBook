@@ -27,10 +27,29 @@ async function serveStatic(req, env, url) {
   } });
 }
 
+/* The web app is also hosted on other sites (ALLOWED_ORIGINS, e.g. https://foodscape.blog/travel/) and calls this API from there. */
+const allowedOrigin = (req, env) => { const o = req.headers.get('Origin'); return o && (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).includes(o) ? o : null; };
+const apiCors = origin => ({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400', 'Vary': 'Origin' });
+function withCors(res, origin) {
+  if (!origin) return res;
+  const r = new Response(res.body, res); for (const [k, v] of Object.entries(apiCors(origin))) r.headers.set(k, v); return r;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      const origin = allowedOrigin(req, env);
+      if (req.method === 'OPTIONS') return new Response(null, { status: origin ? 204 : 403, headers: origin ? apiCors(origin) : {} });
+      return withCors(await route(req, env, url), origin);
+    }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req.headers.get('Origin')) });
+    return route(req, env, url);
+  }
+};
+async function route(req, env, url) {
+  {
     try {
       if (url.pathname === '/health') return new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } });
       if (url.pathname.startsWith('/v1/')) return legacySync(req, env, url);
@@ -44,4 +63,4 @@ export default {
       return new Response(JSON.stringify({ error: 'Something went wrong' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
     }
   }
-};
+}

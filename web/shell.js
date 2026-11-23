@@ -8,6 +8,11 @@ const ic = (name, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"><use h
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
 const LSJ = { get(k, d) { try { const v = JSON.parse(LS.get(k)); return v ?? d; } catch { return d; } }, set(k, v) { LS.set(k, JSON.stringify(v)); } };
+/* Where the app lives (BASE) and where its server is (API). On tripbook.rohandighe1.workers.dev and in the iOS app the
+   server is the same origin; when the app is hosted elsewhere (foodscape.blog/travel) it calls the TripBook server directly. */
+const TB_SERVER = 'https://tripbook.rohandighe1.workers.dev';
+const BASE = new URL(document.baseURI).pathname;
+const API = NATIVE || location.origin === TB_SERVER || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : TB_SERVER;
 function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
 
 /* Appearance: light unless the reader picks dark or the system setting (the choice is kept on this device). */
@@ -72,7 +77,7 @@ function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length && navigator.onLine) {
     const job = photoQ.shift(); photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
-    fetch(`/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
+    fetch(`${API}/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
       const pages = j.pages || [];
       const words = job.name.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the'].includes(w));
       const ok = pg => {
@@ -116,14 +121,14 @@ function actionSheet(title, items) {
 const session = () => LSJ.get('tb:session', null);
 function authHeader() { const s = session(); return s?.token ? 'Bearer ' + s.token : s?.dev ? 'Dev ' + s.dev : ''; }
 async function apiFetch(path, opt = {}) {
-  const r = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: authHeader(), ...(opt.headers || {}) } });
+  const r = await fetch(API + path, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: authHeader(), ...(opt.headers || {}) } });
   if (r.status === 401 && session()) { signOut(); throw new Error('Please sign in again'); }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || "Couldn't reach TripBook. Check your connection and try again.");
   return body;
 }
-function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace('/'); }
-const go = (q = '') => location.assign('/' + q);
+function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace(BASE); }
+const go = (q = '') => location.assign(BASE + q);
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
   if (navigator.share) { try { await navigator.share({ title, text, url }); return; } catch {} }
@@ -132,7 +137,7 @@ async function shareLink(title, text, url) {
 
 /* ---------- sign-in ---------- */
 function saveSession(s) { LSJ.set('tb:session', { token: s.token, email: s.email || '', name: s.name || '' }); }
-window.tbSignedIn = s => { saveSession(s); location.replace('/' + location.search); };
+window.tbSignedIn = s => { saveSession(s); location.replace(BASE + location.search); };
 window.tbSignInError = msg => { const m = $('#signinMsg'); if (m) m.textContent = msg || "Sign-in didn't finish. Try again."; };
 function showSignIn() {
   const el = $('#signin'); el.hidden = false;
@@ -146,7 +151,7 @@ function showSignIn() {
     </main>`;
   $('#googleBtn').onclick = () => {
     if (NATIVE) return postNative({ type: 'signin', provider: 'google' });
-    location.href = '/api/auth/google/start?redirect=' + encodeURIComponent(location.origin + '/' + location.search);
+    location.href = API + '/api/auth/google/start?redirect=' + encodeURIComponent(location.origin + BASE + location.search);
   };
   $('#appleBtn')?.addEventListener('click', () => postNative({ type: 'signin', provider: 'apple' }));
 }
@@ -253,8 +258,8 @@ addEventListener('DOMContentLoaded', () => {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('token')) { saveSession({ token: h.get('token'), email: h.get('email'), name: h.get('name') }); history.replaceState(null, '', location.pathname + location.search); }
   else if (h.get('error')) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => window.tbSignInError(h.get('error')), 0); }
-  const m = location.pathname.match(/^\/join\/([a-f0-9]{8,40})/); if (m) { LS.set('tb:join', m[1]); history.replaceState(null, '', '/'); }
-  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const m = location.pathname.match(/\/join\/([a-f0-9]{8,40})/); if (m) { LS.set('tb:join', m[1]); history.replaceState(null, '', BASE); }
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE }).catch(() => {});
   if (!session()) return showSignIn();
   const join = LS.get('tb:join'); if (join) return showJoin(join);
   const trip = new URLSearchParams(location.search).get('trip');

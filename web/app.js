@@ -577,14 +577,14 @@ function createReservation(d) {
   return id;
 }
 async function uploadFile(file, res) {
-  const r = await fetch(`/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(file.name)}&res=${encodeURIComponent(res)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+  const r = await fetch(`${API}/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(file.name)}&res=${encodeURIComponent(res)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': file.type || 'application/octet-stream' }, body: file });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed');
 }
 /* Read a booking confirmation (PDF, saved email or screenshot) with the assistant and return what it found. */
 async function readConfirmation(file) {
   if (file.size > 15e6) throw new Error(`${file.name} is over 15 MB`);
   const type = file.type || (/\.eml$/i.test(file.name) ? 'message/rfc822' : /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
-  const r = await fetch(`/api/trips/${TRIP_ID}/extract?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': type }, body: file });
+  const r = await fetch(`${API}/api/trips/${TRIP_ID}/extract?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': type }, body: file });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Couldn’t read that file');
   if (!j.bookings?.length) throw new Error('No booking details found in that file');
   return j.bookings;
@@ -679,7 +679,7 @@ $('#filePick').onchange = async e => {
   for (const f of e.target.files) {
     if (f.size > 20e6) { toast(`${f.name} is over 20 MB`); continue; }
     toast(`Uploading ${f.name}…`);
-    try { const r = await fetch(`/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(f.name)}&res=${encodeURIComponent(attachTarget)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': f.type || 'application/octet-stream' }, body: f });
+    try { const r = await fetch(`${API}/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(f.name)}&res=${encodeURIComponent(attachTarget)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': f.type || 'application/octet-stream' }, body: f });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed'); logAct('attached', f.name); toast(`${f.name} attached`); }
     catch (err) { toast(err.message); }
   }
@@ -691,7 +691,7 @@ async function openBlob(blob, name, type) {
 }
 async function cachedBytes(url) {
   let c = null; try { c = await caches.open('tb-docs'); const hit = await c.match(url); if (hit) return hit.blob(); } catch {}
-  const r = await fetch(url, { headers: { Authorization: authHeader() } }); if (!r.ok) throw new Error('fetch'); if (c) try { await c.put(url, r.clone()); } catch {}
+  const r = await fetch(url.startsWith('/') ? API + url : url, { headers: { Authorization: authHeader() } }); if (!r.ok) throw new Error('fetch'); if (c) try { await c.put(url, r.clone()); } catch {}
   return r.blob();
 }
 async function openFileId(id) { const f = FILES.find(x => x.id === id); if (!f) return; try { openBlob(await cachedBytes(`/api/trips/${TRIP_ID}/files/${id}`), f.name, f.type); } catch { toast(navigator.onLine ? 'Couldn’t open that file' : 'Open this file once online to keep it offline'); } }
@@ -931,7 +931,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-local]')) { const c = (prompt('Local currency code, e.g. EUR, GBP, JPY') || '').trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(c)) return; const r = parseFloat(prompt(`${c} per US dollar`)); if (!(r > 0)) return; E.meta = { ...E.meta, local: c, rate: r, at: now() }; logAct('set the local currency to', c); saveE(); return setTimeout(() => location.reload(), 300); }
   const lt = t.closest('[data-lt]'); if (lt) { listTab = lt.dataset.lt; return refreshAll(); }
   const dt = t.closest('[data-deltodo]'); if (dt) { e.preventDefault(); const x = E.todoExtra.find(y => y.id === dt.dataset.deltodo); E.todoExtra = E.todoExtra.filter(y => y.id !== dt.dataset.deltodo); E.deleted.push(dt.dataset.deltodo); logAct('removed', x?.t || ''); return refreshAll(); }
-  const inv = t.closest('[data-invite]'); if (inv) { try { const r = await apiFetch(`/api/trips/${TRIP_ID}/invites`, { method: 'POST', body: JSON.stringify({ role: inv.dataset.invite }) }); shareLink(TRIP.title, `Join "${TRIP.title}" on TripBook`, r.url); } catch (err) { toast(err.message); } return; }
+  const inv = t.closest('[data-invite]'); if (inv) { try { const r = await apiFetch(`/api/trips/${TRIP_ID}/invites`, { method: 'POST', body: JSON.stringify({ role: inv.dataset.invite }) }); shareLink(TRIP.title, `Join "${TRIP.title}" on TripBook`, NATIVE ? r.url : location.origin + BASE + 'join/' + r.code); } catch (err) { toast(err.message); } return; }
   const mem = t.closest('[data-member]'); if (mem) {
     const a = await actionSheet('Change access', [{ label: 'Can edit', value: 'editor' }, { label: 'Can view', value: 'viewer' }, { label: 'Make owner', value: 'owner' }, { label: 'Remove from trip', value: 'remove', danger: true }]); if (!a) return;
     try { if (a === 'remove') await apiFetch(`/api/trips/${TRIP_ID}/members/${mem.dataset.member}`, { method: 'DELETE' }); else await apiFetch(`/api/trips/${TRIP_ID}/members/${mem.dataset.member}`, { method: 'PATCH', body: JSON.stringify({ role: a }) });
@@ -998,13 +998,13 @@ async function initSync() {
 function schedulePush() { if (!SYNC.on || !CAN_EDIT) return; clearTimeout(SYNC.pushT); SYNC.pushT = setTimeout(push, 1200); setSync('pending'); }
 async function push() {
   if (!SYNC.on || !CAN_EDIT) return; if (!navigator.onLine) return setSync('offline');
-  try { const r = await fetch(`/api/trips/${TRIP_ID}/state/${SYNC.device}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: authHeader() }, body: JSON.stringify({ data: E }) }); if (!r.ok) throw r.status; SYNC.last = now(); setSync('ok'); }
+  try { const r = await fetch(`${API}/api/trips/${TRIP_ID}/state/${SYNC.device}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: authHeader() }, body: JSON.stringify({ data: E }) }); if (!r.ok) throw r.status; SYNC.last = now(); setSync('ok'); }
   catch { setSync(navigator.onLine ? 'error' : 'offline'); }
 }
 async function pull() {
   if (!SYNC.on || SYNC.busy) return; if (!navigator.onLine) return setSync('offline');
   SYNC.busy = true;
-  try { const r = await fetch(`/api/trips/${TRIP_ID}/state?since=${SYNC.since}`, { headers: { Authorization: authHeader() } }); if (!r.ok) throw r.status;
+  try { const r = await fetch(`${API}/api/trips/${TRIP_ID}/state?since=${SYNC.since}`, { headers: { Authorization: authHeader() } }); if (!r.ok) throw r.status;
     const { states } = await r.json(), before = JSON.stringify(E), who = new Set();
     for (const st of states) { SYNC.since = Math.max(SYNC.since, st.updated); if (st.device === SYNC.device) continue; try { mergeEdits(st.data); if (st.by) who.add(st.by); } catch {} }
     SYNC.last = now(); setSync(CAN_EDIT ? 'ok' : 'view');

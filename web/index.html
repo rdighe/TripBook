@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>/* Relative links resolve against the app's folder: / on its own site and in the iOS app, /travel/ on foodscape.blog. */
+document.write('<base href="' + (/^\/travel(\/|$)/.test(location.pathname) ? '/travel/' : '/') + '">');</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#f3f4f6" id="themeColor">

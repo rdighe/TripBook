@@ -7,7 +7,8 @@
     "trip": "node tools/trip.mjs",
     "deploy:web": "npm run build && node tools/deploy-web.mjs",
     "deploy:server": "cd server && wrangler deploy",
-    "import": "node tools/import-trip.mjs"
+    "import": "node tools/import-trip.mjs",
+    "export:foodscape": "npm run build && node tools/export-web.mjs ../foodscape.blog/public/travel"
   },
   "devDependencies": {
     "wrangler": "^4.166.0"
