@@ -20,7 +20,7 @@ import html from './web/bundle';
 const BASE_URL = 'https://tripbook.rohandighe1.workers.dev/';
 const API = BASE_URL.replace(/\/$/, '');
 const AUTH_RETURN = 'tripbook://auth';
-const LOCK_AFTER_MS = 60 * 1000; // ask for Face ID again after a minute in the background
+const LOCK_AFTER_MS = 5 * 60 * 1000; // ask for Face ID again after five minutes in the background
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 Notifications.setNotificationHandler({
@@ -80,12 +80,19 @@ export default function App() {
   const web = useRef(null);
   const send = (fn, arg) => web.current?.injectJavaScript(`window.${fn} && window.${fn}(${JSON.stringify(arg)}); true;`);
   const bgAt = useRef(0);
+  const authing = useRef(false);
 
+  // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
+  // background timer is cleared before asking; otherwise coming back from the prompt would ask again, in a loop.
   const unlock = useCallback(async () => {
-    const ok = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
-    if (!ok) { setLocked(false); return; }
-    const res = await LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock TripBook', fallbackLabel: 'Use passcode' });
-    setLocked(!res.success);
+    if (authing.current) return;
+    authing.current = true; bgAt.current = 0;
+    try {
+      const ok = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
+      if (!ok) { setLocked(false); return; }
+      const res = await LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock TripBook', fallbackLabel: 'Use passcode' });
+      setLocked(!res.success);
+    } finally { authing.current = false; bgAt.current = 0; }
   }, []);
 
   // Face ID on launch (once a trip has been opened on this phone) and after time in the background.
@@ -98,8 +105,10 @@ export default function App() {
       SplashScreen.hideAsync().catch(() => {});
     })();
     const sub = AppState.addEventListener('change', s => {
-      if (s === 'background') bgAt.current = Date.now();
-      if (s === 'active' && hasTrip.current && bgAt.current && Date.now() - bgAt.current > LOCK_AFTER_MS) { setLocked(true); unlock(); }
+      if (s === 'background' && !authing.current) bgAt.current = Date.now();
+      if (s !== 'active' || authing.current) return;
+      const away = bgAt.current ? Date.now() - bgAt.current : 0; bgAt.current = 0;
+      if (hasTrip.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
     });
     // Invite links opened on the phone: tripbook://join/<code> or https://…/join/<code>.
     const onUrl = ({ url }) => { const m = /\/join\/([a-f0-9]{8,40})/.exec(url || ''); if (m) web.current?.injectJavaScript(`localStorage.setItem('tb:join', ${JSON.stringify(m[1])}); location.replace('/'); true;`); };
