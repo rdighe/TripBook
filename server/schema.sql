@@ -64,3 +64,17 @@ CREATE TABLE IF NOT EXISTS tb_states (
   PRIMARY KEY (trip_id, device)
 );
 CREATE INDEX IF NOT EXISTS tb_states_updated ON tb_states (trip_id, updated);
+
+-- Attachments shared with tripmates (bytes in the SITE KV namespace as file:<trip>:<file>).
+CREATE TABLE IF NOT EXISTS tb_files (
+  file_id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES tb_trips (trip_id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  res TEXT NOT NULL DEFAULT '',
+  by_user INTEGER,
+  by_name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tb_files_trip ON tb_files (trip_id);

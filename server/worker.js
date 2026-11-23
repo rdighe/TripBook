@@ -13,7 +13,7 @@ async function serveStatic(req, env, url) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
   let key = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
   if (!key || key.endsWith('/')) key += 'index.html';
-  if (key.includes('..') || key.startsWith('doc:')) return new Response('Not found', { status: 404 }); // trip documents only via the authenticated API
+  if (key.includes('..') || key.startsWith('doc:') || key.startsWith('file:')) return new Response('Not found', { status: 404 }); // trip documents and files only via the authenticated API
   let body = await env.SITE.get(key, 'arrayBuffer');
   if (body === null && !key.includes('.')) { key = 'index.html'; body = await env.SITE.get(key, 'arrayBuffer'); }
   if (body === null) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex' } });

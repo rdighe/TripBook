@@ -1,0 +1,244 @@
+/* TripBook shell: shared helpers, sign-in (Google, Apple), the Trips home, invites, and opening a trip.
+   The server is this site's own origin; the iOS app loads this page with the same origin. */
+const NATIVE = !!window.ReactNativeWebView;
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (name, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
+const LSJ = { get(k, d) { try { const v = JSON.parse(LS.get(k)); return v ?? d; } catch { return d; } }, set(k, v) { LS.set(k, JSON.stringify(v)); } };
+function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
+
+/* People: a stable colour per person, initials, display name. */
+const PEOPLE_HUES = ['#3a6fd8', '#1f9d6b', '#c7851a', '#0e8fa3', '#b3418c', '#6b7f22', '#8d6a45', '#5a6b7d'];
+const hueFor = s => PEOPLE_HUES[[...String(s || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PEOPLE_HUES.length];
+const initials = n => String(n || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
+const personName = m => m.name || (m.email || '').split('@')[0] || 'Tripmate';
+const avatar = (m, cls = '') => `<span class="av ${cls}" title="${esc(personName(m))}" style="background:${hueFor(m.email || m.name)}">${esc(initials(personName(m)))}</span>`;
+
+/* Dates */
+const dFmt = (iso, o) => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', o);
+const fmtRange = (a, b) => {
+  const sameYear = a.slice(0, 4) === b.slice(0, 4), sameMonth = sameYear && a.slice(5, 7) === b.slice(5, 7);
+  return `${dFmt(a, { month: 'short', day: 'numeric' })} – ${sameMonth ? dFmt(b, { day: 'numeric' }) : dFmt(b, { month: 'short', day: 'numeric' })}, ${b.slice(0, 4)}`;
+};
+const daysUntil = iso => Math.ceil((new Date(iso + 'T00:00:00') - new Date(new Date().toDateString())) / 864e5);
+
+/* The route sketch: a trip's (or a day's) real route as a small line drawing. */
+function routeSketch(points, color, w = 300, h = 132, pad = 18) {
+  const pts = (points || []).filter(p => p && isFinite(p[0]) && isFinite(p[1]));
+  if (!pts.length) return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><circle cx="${w / 2}" cy="${h / 2}" r="5" fill="none" stroke="${color}" stroke-width="2" opacity=".5"/></svg>`;
+  const xs = pts.map(p => p[1]), ys = pts.map(p => -p[0]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const sx = (w - 2 * pad) / Math.max(maxX - minX, 1e-6), sy = (h - 2 * pad) / Math.max(maxY - minY, 1e-6), s = Math.min(sx, sy);
+  const ox = (w - (maxX - minX) * s) / 2, oy = (h - (maxY - minY) * s) / 2;
+  const P = pts.map(p => [ox + (p[1] - minX) * s, oy + (-p[0] - minY) * s]);
+  const d = P.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  const sw = w > 120 ? 2.5 : 2, r = w > 120 ? 3.5 : 2.6, end = P[P.length - 1];
+  return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>` +
+    P.slice(0, -1).map(p => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${r}" fill="${color}"/>`).join('') +
+    `<circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="${r + 2}" fill="var(--surface)" stroke="${color}" stroke-width="${sw}"/></svg>`;
+}
+
+/* Place photos from Wikipedia (free, credited). A match must share a real word with the place's name and, when both have coordinates,
+   sit within 50 km of it; results are cached on the device, misses included. */
+const PHOTOS = LSJ.get('tb:photos2', {});
+const photoQ = []; let photoBusy = 0;
+const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
+function wikiPhoto(name, near, size = 400) {
+  const k = photoKey(name, near); if (k in PHOTOS) return Promise.resolve(PHOTOS[k]);
+  return new Promise(res => { photoQ.push({ k, name, near, size, res }); pumpPhotos(); });
+}
+function pumpPhotos() {
+  while (photoBusy < 3 && photoQ.length && navigator.onLine) {
+    const job = photoQ.shift(); photoBusy++;
+    if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
+    fetch(`/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
+      const pages = j.pages || [];
+      const words = job.name.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the'].includes(w));
+      const ok = pg => {
+        if (!pg.src) return false;
+        if (!words.some(w => pg.title.toLowerCase().includes(w))) return false;
+        if (job.near && pg.lat != null) { const R = 6371, t = Math.PI / 180, x = Math.sin((pg.lat - job.near.lat) * t / 2) ** 2 + Math.cos(pg.lat * t) * Math.cos(job.near.lat * t) * Math.sin((pg.lng - job.near.lng) * t / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)) < 50; }
+        return true;
+      };
+      const pg = pages.find(ok);
+      PHOTOS[job.k] = pg ? { src: pg.src, title: pg.title, desc: pg.desc } : null;
+      LSJ.set('tb:photos2', PHOTOS); job.res(PHOTOS[job.k]);
+    }).catch(() => job.res(null)).finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
+  }
+}
+const bigger = (src, w) => src ? src.replace(/\/(\d+)px-/, `/${w}px-`) : src;
+
+/* Sheets: iOS-style bottom sheets with a grabber, Cancel/Done slots, swipe-free close by tapping the scrim. */
+function openSheet({ title = '', left = 'Close', right = '', body = '', onRight, onClose, mount }) {
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-grab"></div>
+    <div class="sheet-top"><span class="l">${left ? `<button class="btn" data-sheet-close>${esc(left)}</button>` : ''}</span><span class="t-head">${esc(title)}</span>
+      <span class="r">${right ? `<button class="btn" data-sheet-right>${esc(right)}</button>` : ''}</span></div>
+    <div class="sheet-body">${body}</div></div>`;
+  const api = { el: bg.querySelector('.sheet'), close() { bg.remove(); document.removeEventListener('keydown', key); onClose?.(); }, set(html) { api.el.querySelector('.sheet-body').innerHTML = html; } };
+  const key = e => { if (e.key === 'Escape') api.close(); };
+  bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-sheet-close]')) api.close(); if (e.target.closest('[data-sheet-right]')) onRight?.(api); });
+  document.addEventListener('keydown', key);
+  document.body.appendChild(bg); mount?.(api);
+  setTimeout(() => api.el.querySelector('[autofocus]')?.focus(), 60);
+  return api;
+}
+/* An action sheet: a list of choices. */
+function actionSheet(title, items) {
+  return new Promise(res => {
+    const s = openSheet({ title, left: 'Cancel', body: `<div class="menu-list">${items.map((it, i) => `<button class="menu-item ${it.danger ? 'danger' : ''}" data-i="${i}">${it.icon ? ic(it.icon) : ''}<span>${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></button>`).join('')}</div>`,
+      onClose: () => res(null), mount: api => api.el.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) { const it = items[+b.dataset.i]; res(it.value ?? it.label); api.close(); } }) });
+  });
+}
+
+/* ---------- session & API ---------- */
+const session = () => LSJ.get('tb:session', null);
+function authHeader() { const s = session(); return s?.token ? 'Bearer ' + s.token : s?.dev ? 'Dev ' + s.dev : ''; }
+async function apiFetch(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: authHeader(), ...(opt.headers || {}) } });
+  if (r.status === 401 && session()) { signOut(); throw new Error('Please sign in again'); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || "Couldn't reach TripBook. Check your connection and try again.");
+  return body;
+}
+function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace('/'); }
+const go = (q = '') => location.assign('/' + q);
+async function shareLink(title, text, url) {
+  if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
+  if (navigator.share) { try { await navigator.share({ title, text, url }); return; } catch {} }
+  try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { prompt('Copy this invite link', url); }
+}
+
+/* ---------- sign-in ---------- */
+function saveSession(s) { LSJ.set('tb:session', { token: s.token, email: s.email || '', name: s.name || '' }); }
+window.tbSignedIn = s => { saveSession(s); location.replace('/' + location.search); };
+window.tbSignInError = msg => { const m = $('#signinMsg'); if (m) m.textContent = msg || "Sign-in didn't finish. Try again."; };
+function showSignIn() {
+  const el = $('#signin'); el.hidden = false;
+  el.innerHTML = `<header class="signin-hero"><span class="sketch">${routeSketch([[-33.92, 18.42], [-34.19, 18.43], [-33.91, 19.12], [-34.36, 18.89], [-24.98, 31.48]], '#fff', 300, 190, 10)}</span>
+      <img src="icon-192.png" alt=""><h1>TripBook</h1><p>Plan trips together. Every day, booking and expense in one place.</p></header>
+    <main class="signin-body">
+      <button class="sso" id="googleBtn">${ic('google')}Continue with Google</button>
+      ${NATIVE ? `<button class="sso apple" id="appleBtn">${ic('apple')}Continue with Apple</button>` : ''}
+      <p class="t-foot" id="signinMsg" role="alert" style="color:var(--red);min-height:18px;margin:6px 0 0;font-weight:700"></p>
+      <p class="t-sub muted" style="margin-top:14px">Your trips are private to you and the tripmates you invite.</p>
+    </main>`;
+  $('#googleBtn').onclick = () => {
+    if (NATIVE) return postNative({ type: 'signin', provider: 'google' });
+    location.href = '/api/auth/google/start?redirect=' + encodeURIComponent(location.origin + '/' + location.search);
+  };
+  $('#appleBtn')?.addEventListener('click', () => postNative({ type: 'signin', provider: 'apple' }));
+}
+
+/* ---------- Trips home ---------- */
+async function showHome() {
+  const home = $('#home'); home.hidden = false;
+  const me = session();
+  let trips = LSJ.get('tb:c:trips', null), offline = false;
+  const card = t => {
+    const left = daysUntil(t.start), end = daysUntil(t.end);
+    const when = left > 0 ? (left === 1 ? 'Tomorrow' : `In ${left} days`) : end >= 0 ? 'Happening now' : '';
+    return `<button class="trip-card" data-open="${t.id}"><div class="trip-pic">${t.cover?.url ? `<img src="${esc(bigger(t.cover.url, 960))}" alt="" loading="lazy" onerror="this.onerror=null;this.src=this.src.replace(/\/\d+px-/,'/500px-')">` : `<div class="sk">${routeSketch(t.route, 'var(--coral)', 400, 196, 26)}</div>`}
+      ${when ? `<span class="when">${when}</span>` : ''}</div>
+      <div class="trip-meta"><div style="min-width:0"><div class="h-m">${esc(t.title)}</div><div class="t-sub">${fmtRange(t.start, t.end)}</div></div>
+      <span class="avs">${(t.members || []).slice(0, 4).map(m => avatar(m)).join('')}</span></div></button>`;
+  };
+  const draw = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const up = (trips || []).filter(t => t.end >= today).sort((a, b) => a.start.localeCompare(b.start)), past = (trips || []).filter(t => t.end < today);
+    home.innerHTML = `<main class="home">
+        <div class="home-top"><span class="brand"><img src="icon-192.png" alt="">TripBook</span><button class="icon-btn" id="meBtn" aria-label="Account">${avatar(me)}</button></div>
+        ${offline ? '<p class="t-sub muted">Offline. Showing the trips saved on this device.</p>' : ''}
+        <h2 class="h-l">${up.length ? 'Upcoming trips' : 'Your trips'}</h2>
+        ${trips && !trips.length ? `<div class="empty-card"><div class="h-m" style="color:var(--ink);margin-bottom:6px">Where to next?</div>Plan a trip, or open an invite link from a friend.</div>` : ''}
+        ${up.length ? `<div class="trip-grid">${up.map(card).join('')}</div>` : ''}
+        ${past.length ? `<h2 class="h-l">Past trips</h2><div class="trip-grid">${past.map(card).join('')}</div>` : ''}
+      </main>
+      <button class="btn black new-fab" data-h="new" style="min-height:56px;border-radius:28px;padding:0 24px;box-shadow:var(--shadow-up)">${ic('plus')}Plan new trip</button>`;
+  };
+  if (trips) draw();
+  try { trips = (await apiFetch('/api/trips')).trips; LSJ.set('tb:c:trips', trips); } catch (e) { if (!trips) trips = []; offline = !navigator.onLine; if (navigator.onLine) toast(e.message); }
+  draw();
+  home.onclick = async e => {
+    const o = e.target.closest('[data-open]'); if (o) return go('?trip=' + o.dataset.open);
+    if (e.target.closest('[data-h="new"]')) return newTripSheet();
+    if (e.target.closest('#meBtn')) {
+      const a = await actionSheet(me.name || me.email, [
+        { label: 'Join a trip with a link', icon: 'people', value: 'join' },
+        { label: 'Sign out', icon: 'signout', value: 'out' },
+        { label: 'Delete account', icon: 'trash', value: 'del', danger: true, sub: 'Removes you and trips only you are on' }]);
+      if (a === 'out') signOut();
+      if (a === 'join') { const v = prompt('Paste the invite link'); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }
+      if (a === 'del') {
+        if (!confirm('Delete your TripBook account? Trips only you are on are deleted. Trips you share stay with your tripmates.')) return;
+        if (prompt('Type DELETE to confirm') !== 'DELETE') return;
+        try { await apiFetch('/api/me', { method: 'DELETE' }); toast('Account deleted'); signOut(); } catch (err) { toast(err.message); }
+      }
+    }
+  };
+}
+function newTripSheet() {
+  const d0 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), d1 = new Date(Date.now() + 34 * 864e5).toISOString().slice(0, 10);
+  openSheet({ title: 'New trip', left: 'Cancel', right: 'Create',
+    body: `<form id="newTrip"><label class="form-row"><span>Where to?</span><input class="field" name="title" placeholder="Lisbon and Porto" maxlength="120" required autofocus></label>
+      <div class="form-grid"><label class="form-row"><span>Start</span><input class="field" type="date" name="start" value="${d0}" required></label>
+      <label class="form-row"><span>End</span><input class="field" type="date" name="end" value="${d1}" required></label></div>
+      <p class="t-foot muted">You can change the dates later. Invite tripmates once it's created.</p><button hidden></button></form>`,
+    onRight: api => api.el.querySelector('form').requestSubmit(),
+    mount: api => api.el.querySelector('form').onsubmit = async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      try { const { id } = await apiFetch('/api/trips', { method: 'POST', body: JSON.stringify({ title: f.get('title'), start: f.get('start'), end: f.get('end') }) }); go('?trip=' + id); }
+      catch (err) { toast(err.message); }
+    } });
+}
+
+/* ---------- invites ---------- */
+async function showJoin(code) {
+  const home = $('#home'); home.hidden = false;
+  home.innerHTML = '<main class="home" style="padding-top:calc(60px + var(--safe-t))"><p class="muted">Opening invite…</p></main>';
+  try {
+    const inv = await apiFetch('/api/invites/' + code);
+    if (inv.member) { LS.del('tb:join'); return go('?trip=' + inv.id); }
+    home.innerHTML = `<main class="home" style="padding-top:calc(40px + var(--safe-t));max-width:460px">
+      <div class="trip-card" style="cursor:default"><div class="trip-pic"><div class="sk">${routeSketch([], 'var(--coral)', 400, 196)}</div></div>
+        <div class="trip-meta"><div><div class="h-m">${esc(inv.title)}</div><div class="t-sub">${fmtRange(inv.start, inv.end)}</div></div></div></div>
+      <p style="margin:22px 4px">${esc(inv.invitedBy || 'A tripmate')} invited you to plan this trip together${inv.role === 'viewer' ? '. You’ll be able to see everything but not make changes' : ''}.</p>
+      <button class="btn black wide" id="joinYes">Join trip</button>
+      <button class="btn wide" id="joinNo" style="margin-top:10px">Not now</button></main>`;
+    $('#joinNo').onclick = () => { LS.del('tb:join'); go(); };
+    $('#joinYes').onclick = async () => { try { const r = await apiFetch(`/api/invites/${code}/accept`, { method: 'POST' }); LS.del('tb:join'); go('?trip=' + r.id); } catch (e) { toast(e.message); } };
+  } catch (e) { LS.del('tb:join'); home.innerHTML = `<main class="home" style="padding-top:calc(60px + var(--safe-t))"><div class="empty-card" style="margin-bottom:14px"><div class="h-m" style="color:var(--ink)">This invite can’t be opened</div>${esc(e.message)}</div><button class="btn wide" onclick="go()">Back to trips</button></main>`; }
+}
+
+/* ---------- open a trip ---------- */
+async function openTrip(id) {
+  let t = LSJ.get('tb:c:trip:' + id, null);
+  try { t = await apiFetch('/api/trips/' + id); LSJ.set('tb:c:trip:' + id, t); }
+  catch (e) { if (!t) { toast(e.message); return showHome(); } }
+  const me = session();
+  window.TRIP = t.trip; window.TRIP_ID = id; window.ROLE = t.role; window.MEMBERS = t.members; window.ME_ID = t.me?.id;
+  window.ME = t.me?.name || me.name || (me.email || '').split('@')[0];
+  document.body.classList.toggle('readonly', t.role === 'viewer');
+  $('#app').hidden = false;
+  document.title = t.trip.title + ' · TripBook';
+  postNative({ type: 'unlocked' });
+  startApp();
+}
+
+addEventListener('DOMContentLoaded', () => {
+  // Google sign-in on the web returns here with #token=…
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('token')) { saveSession({ token: h.get('token'), email: h.get('email'), name: h.get('name') }); history.replaceState(null, '', location.pathname + location.search); }
+  else if (h.get('error')) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => window.tbSignInError(h.get('error')), 0); }
+  const m = location.pathname.match(/^\/join\/([a-f0-9]{8,40})/); if (m) { LS.set('tb:join', m[1]); history.replaceState(null, '', '/'); }
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!session()) return showSignIn();
+  const join = LS.get('tb:join'); if (join) return showJoin(join);
+  const trip = new URLSearchParams(location.search).get('trip');
+  if (trip && /^[a-f0-9]{8,32}$/.test(trip)) return openTrip(trip);
+  showHome();
+});
