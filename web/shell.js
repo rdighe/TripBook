@@ -12,6 +12,7 @@ const LSJ = { get(k, d) { try { const v = JSON.parse(LS.get(k)); return v ?? d; 
    server is the same origin; when the app is hosted elsewhere (foodscape.blog/travel) it calls the TripBook server directly. */
 const TB_SERVER = 'https://tripbook.rohandighe1.workers.dev';
 const BASE = new URL(document.baseURI).pathname;
+const PRIVACY_URL = NATIVE ? 'https://foodscape.blog/travel/privacy.html' : 'privacy.html';
 const API = NATIVE || location.origin === TB_SERVER || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : TB_SERVER;
 function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
 
@@ -147,7 +148,7 @@ function showSignIn() {
       <button class="sso" id="googleBtn">${ic('google')}Continue with Google</button>
       ${NATIVE ? `<button class="sso apple" id="appleBtn">${ic('apple')}Continue with Apple</button>` : ''}
       <p class="t-foot" id="signinMsg" role="alert" style="color:var(--red);min-height:18px;margin:6px 0 0;font-weight:700"></p>
-      <p class="t-sub muted" style="margin-top:14px">Your trips are private to you and the tripmates you invite.</p>
+      <p class="t-sub muted" style="margin-top:14px">Your trips are private to you and the tripmates you invite. <a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a></p>
     </main>`;
   $('#googleBtn').onclick = () => {
     if (NATIVE) return postNative({ type: 'signin', provider: 'google' });

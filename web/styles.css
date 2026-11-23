@@ -427,3 +427,19 @@ body.readonly .edit-only { display: none !important; }
 .band.panel:first-of-type { margin-top: 18px; }
 .band.panel > .h-l, .band.panel > .h-m, .band.panel > .h-s { margin-bottom: 10px !important; }
 .band.panel .cat:last-child, .band.panel .exp:last-child, .band.panel .settle:last-child { padding-bottom: 4px; }
+
+/* swipe to delete */
+.swipe { position: relative; touch-action: pan-y; }
+.swipe.swiping { user-select: none; -webkit-user-select: none; }
+.swipe + .swipe { margin-top: 14px; }
+.stack > .swipe + .swipe { margin-top: 0; }
+.swipe > .card, .swipe > .lodge, .swipe > .exp { position: relative; z-index: 1; transition: transform .25s cubic-bezier(.2, .9, .25, 1); }
+.swipe.swiping > .card, .swipe.swiping > .lodge, .swipe.swiping > .exp { transition: none; }
+.swipe > .lodge { margin-bottom: 0; }
+.swipe:has(> .lodge) { margin-bottom: 14px; }
+.swipe + .swipe > .exp { border-top: 1px solid var(--line); }
+.swipe-del { position: absolute; z-index: 0; top: 0; bottom: 0; right: 0; width: 104px; border-radius: 22px; background: #E5383B; color: #fff; font-weight: 700; font-size: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 0; transition: opacity .15s; }
+.swipe > .lodge ~ .swipe-del, .swipe:has(> .lodge) .swipe-del { border-radius: 18px; }
+.swipe:has(> .exp) .swipe-del { top: 6px; bottom: 6px; border-radius: 14px; }
+.swipe.swiping .swipe-del, .swipe.open .swipe-del { opacity: 1; }

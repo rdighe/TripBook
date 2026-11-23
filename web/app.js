@@ -96,6 +96,8 @@ function legHTML(s, nxt) {
 
 /* ---------- photos ---------- */
 const SHARED = () => PEOPLE.length > 1;
+/* Swipe a card to the left to reveal a red Delete button under it (editors only). key = "<kind>|<id…>". */
+const swipe = (key, html) => CAN_EDIT ? `<div class="swipe" data-swipe="${esc(key)}"><button class="swipe-del" data-swipedel="${esc(key)}" tabindex="-1">${ic('trash', 'sm')}<span>Delete</span></button>${html}</div>` : html;
 const aiMark = (cls = '') => `<span class="marker ai ${cls}" title="Suggested by TripBook assistant">${ic('sparkle', 'xs')}</span>`;
 const photoName = s => { const p = TRIP.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
 const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
@@ -216,9 +218,9 @@ const allReservations = () => [...TRIP.reservations, ...USER_RES().map(r => ({ .
 const RES_KINDS = { flight: ['Flights', 'plane', 'Flight'], lodging: ['Lodging', 'bed', 'Lodging'], car: ['Rental cars', 'car', 'Rental car'], transfer: ['Transfers', 'bus', 'Transfer'], activity: ['Activities', 'ticket', 'Activity'], food: ['Restaurants', 'food', 'Restaurant'], other: ['Other', 'ticket', 'Other'] };
 const resStatus = r => r.status === 'paid' ? '<span class="status ok">Paid</span>' : r.status === 'points' ? '<span class="status ok">Paid with points</span>' : r.status === 'owed' ? '<span class="status due">Payment due</span>' : '';
 const resWhen = r => r.when || (r.checkin ? `${r.checkin.split('·')[0].trim()} – ${(r.checkout || '').split('·')[0].trim()}` : '');
-const resCard = r => `<button class="card res-card" data-res="${r.id}"><span class="badge ${r.kind}">${ic(RES_KINDS[r.kind]?.[1] || 'ticket')}</span>
+const resCard = r => (r.user ? h => swipe('res|' + r.id, h) : h => h)(`<button class="card res-card" data-res="${r.id}"><span class="badge ${r.kind}">${ic(RES_KINDS[r.kind]?.[1] || 'ticket')}</span>
   <span style="flex:1;min-width:0"><div class="h-s">${esc(r.title)}</div><div class="meta">${esc(resWhen(r))}</div>
-  ${!PRIVATE && (r.conf || r.status) ? `<div class="meta" style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap">${r.conf ? `<span>Confirmation <span class="conf">${esc(r.conf)}</span></span>` : ''}${resStatus(r)}</div>` : ''}</span></button>`;
+  ${!PRIVATE && (r.conf || r.status) ? `<div class="meta" style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap">${r.conf ? `<span>Confirmation <span class="conf">${esc(r.conf)}</span></span>` : ''}${resStatus(r)}</div>` : ''}</span></button>`);
 function vOverview() {
   const all = allReservations(), files = (FILES || []).length + TRIP.docs.length;
   const icons = [['flight', 'plane', 'Flight'], ['lodging', 'bed', 'Lodging'], ['car', 'car', 'Rental car'], ['transfer', 'bus', 'Transfer'], ['files', 'clip', 'Attachment'], ['food', 'food', 'Restaurant'], ['other', 'more', 'Other']];
@@ -235,9 +237,9 @@ function vOverview() {
 function placesHTML() {
   afterRender.push(() => { const i = $('#placeAdd'); if (i) attachSearch(i, v => savePlace(v)); });
   return `${CAN_EDIT ? `<div class="search edit-only" style="margin-bottom:14px">${ic('pin')}<input class="field" id="placeAdd" placeholder="Add a place" autocomplete="off"></div>` : ''}
-    <div class="stack">${E.places.map(p => `<button class="card place" data-place="${p.id}"><span class="body"><span class="nm">${p.ai ? aiMark() : `<span class="marker plain" style="background:var(--coral)">${ic('bookmark', 'xs')}</span>`}${esc(p.name)}</span>
+    <div class="stack">${E.places.map(p => swipe('place|' + p.id, `<button class="card place" data-place="${p.id}"><span class="body"><span class="nm">${p.ai ? aiMark() : `<span class="marker plain" style="background:var(--coral)">${ic('bookmark', 'xs')}</span>`}${esc(p.name)}</span>
       ${p.note ? `<span class="note">${esc(p.note)}</span>` : p.addr ? `<span class="note">${esc(p.addr)}</span>` : ''}<span class="tags">${tagSlot(p.name, p.lat != null ? p : null)}</span>${p.by && p.by !== ME && SHARED() ? `<span class="by">Saved by ${esc(p.by)}</span>` : ''}</span>
-      ${photoSlot(p.name, p.lat != null ? p : null)}</button>`).join('') || `<p class="muted" style="margin:0">Save places you might want to go. Add them to a day when you decide.</p>`}</div>`;
+      ${photoSlot(p.name, p.lat != null ? p : null)}</button>`)).join('') || `<p class="muted" style="margin:0">Save places you might want to go. Add them to a day when you decide.</p>`}</div>`;
 }
 
 
@@ -258,18 +260,18 @@ function dayHTML(di) {
 }
 function stopHTML(d, di, s) {
   const p = posOf(s), sug = s.status === 'claude', sel = selKey === di + '|' + s.key;
-  if (isLodgePill(s)) return `<button class="lodge" data-stop="${di}|${s.key}"><span class="bdg">${ic('bed')}</span><span class="nm">${esc(lodgeName(s))}</span><span class="caps">${/^check out/i.test(s.title) ? 'Check out' : 'Check in'}</span></button>`;
+  if (isLodgePill(s)) return swipe(`stop|${di}|${s.key}`, `<button class="lodge" data-stop="${di}|${s.key}"><span class="bdg">${ic('bed')}</span><span class="nm">${esc(lodgeName(s))}</span><span class="caps">${/^check out/i.test(s.title) ? 'Check out' : 'Check in'}</span></button>`);
   const r = allReservations().find(x => x.id === s.res);
   const marker = sug ? aiMark() : s.type === 'note' ? `<span class="marker ghost">${ic('note', 'xs')}</span>` : s._n ? `<span class="marker" style="background:${d.color};color:${d.color}"><span style="color:#fff">${s._n}</span></span>` : `<span class="marker ghost">${ic(KIND_ICON[s.type] || 'pin', 'xs')}</span>`;
   const name = photoName(s), near = p && !p.world ? p : null, photo = wantsPhoto(s) && !PRIVATE ? photoSlot(name, near) : '';
-  return `<button class="card place${sug ? ' suggest' : ''}${sel ? ' sel' : ''}" data-stop="${di}|${s.key}"><span class="body">
+  return swipe(`stop|${di}|${s.key}`, `<button class="card place${sug ? ' suggest' : ''}${sel ? ' sel' : ''}" data-stop="${di}|${s.key}"><span class="body">
       ${sug ? '<span class="caps">TripBook assistant</span>' : ''}<span class="nm">${marker}<span>${esc(s.title)}</span></span>
       ${s.time && !sug ? `<span class="info">${ic('clock', 'sm')}${esc(s.time)}</span>` : ''}
       ${s.note ? `<span class="note">${esc(s.note)}</span>` : ''}
       <span class="tags">${s.status === 'pending' ? '<span class="tag warn">Not confirmed</span>' : ''}${s.flag ? `<span class="tag warn">${esc(s.flag.length > 40 ? s.flag.slice(0, 38) + '…' : s.flag)}</span>` : ''}${r && !PRIVATE && r.conf ? `<span class="tag">${ic(KIND_ICON[r.kind] || 'ticket', 'xs')}&nbsp;${esc(r.conf)}</span>` : ''}${wantsPhoto(s) ? tagSlot(name, near) : ''}</span>
       ${s.user && s.by && s.by !== ME && SHARED() && !sug ? `<span class="by">Added by ${esc(s.by)}</span>` : ''}
       ${sug && CAN_EDIT ? `<span class="edit-only" style="margin-top:4px"><span class="btn sm adopt" role="button" data-adopt="${di}|${s.key}">${ic('plus', 'sm')}Add to day</span></span>` : ''}
-    </span>${photo}</button>`;
+    </span>${photo}</button>`);
 }
 function vItinerary() {
   afterRender.push(() => TRIP.days.forEach((_, di) => { const inp = main.querySelector(`[data-add="${di}"]`); if (inp) attachSearch(inp, v => addStop(di, v)); }));
@@ -731,9 +733,9 @@ function vBudget() {
     <section class="band panel"><h2 class="h-l" style="margin-bottom:8px">Expenses</h2>
       ${allItems().map(b => { const cash = b.usd || b.zar ? usdOf(b) : null, cc = CATS[b.cat] || CATS.Other;
         const st = b.status === 'owed' ? '<span class="status due">Owed</span>' : b.status === 'tbd' ? '<span class="status na">Not priced</span>' : b.points && !cash ? '<span class="status ok">Points</span>' : '';
-        return `<button class="exp" ${b.user && CAN_EDIT ? `data-exp="${b.id}"` : 'disabled style="cursor:default"'}><span class="cbdg" style="width:40px;height:40px;border-radius:20px;display:grid;place-items:center;background:${cc[1]}1f;color:${cc[1]}">${ic(cc[0], 'sm')}</span>
+        return (b.user ? h => swipe('exp|' + b.id, h) : h => h)(`<button class="exp" ${b.user && CAN_EDIT ? `data-exp="${b.id}"` : 'disabled style="cursor:default"'}><span class="cbdg" style="width:40px;height:40px;border-radius:20px;display:grid;place-items:center;background:${cc[1]}1f;color:${cc[1]}">${ic(cc[0], 'sm')}</span>
           <span class="grow"><span class="t">${esc(b.item)}</span><span class="s" style="display:block">${b.cat}${b.paidBy ? ` · paid by ${esc(b.paidBy)}` : ''}${b.split?.length && b.split.length < PEOPLE.length ? ` · split with ${b.split.map(esc).join(', ')}` : ''}${b.points ? ` · ${b.points.toLocaleString()} ${esc(b.unit)}` : ''}${b.note ? ' · ' + esc(b.note) : ''}</span></span>
-          <span class="money"><span style="display:block">${cash == null ? '—' : fUSD(cash)}</span>${st}</span></button>`; }).join('') || '<p class="muted">No expenses yet.</p>'}</section>
+          <span class="money"><span style="display:block">${cash == null ? '—' : fUSD(cash)}</span>${st}</span></button>`); }).join('') || '<p class="muted">No expenses yet.</p>'}</section>
     ${Object.keys(B.pts).length ? `<section class="band panel"><h2 class="h-l" style="margin-bottom:8px">Points used</h2>${Object.entries(B.pts).map(([u, v]) => `<div class="settle"><span style="flex:1">${esc(u)}</span><span class="money">${v.toLocaleString()}</span></div>`).join('')}
       ${B.redeemed ? `<p class="t-sub muted" style="margin:8px 0 0">Points stays worth ${fLOC(B.redeemed)} in cash aren’t counted in the total.</p>` : ''}</section>` : ''}
     ${TRIP.unbudgeted.length ? `<section class="band panel"><h2 class="h-s" style="margin-bottom:10px">Not budgeted yet</h2><div class="tags">${TRIP.unbudgeted.map(u => `<span class="tag">${esc(u)}</span>`).join('')}</div></section>` : ''}`;
@@ -841,7 +843,7 @@ function vMenu() {
       ${item('data-ics', 'calendar', 'Add to calendar')}${item('data-kml', 'map', 'Export places for Google Maps', 'A KML file for Google My Maps')}${item('data-print', 'print', 'Print itinerary')}${item('data-export', 'download', 'Back up my changes')}
       ${item('data-ideas', 'bulb', showIdeas ? 'Hide suggestions' : 'Show suggestions')}</section>
     <section class="band">${item('data-leave', 'signout', 'Leave trip')}${ROLE === 'owner' ? item('data-deltrip', 'trash', '<span style="color:var(--red)">Delete trip</span>') : ''}
-      <p class="t-foot muted" style="margin:14px 0 0"><span id="syncStatus"></span> · Signed in as ${esc(ME)}${ROLE === 'viewer' ? ' (view only)' : ''} · <button class="link" data-signout>Sign out</button></p></section>`;
+      <p class="t-foot muted" style="margin:14px 0 0"><a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a> · <span id="syncStatus"></span> · Signed in as ${esc(ME)}${ROLE === 'viewer' ? ' (view only)' : ''} · <button class="link" data-signout>Sign out</button></p></section>`;
 }
 function vPeople() {
   const owner = ROLE === 'owner', role = r => ({ owner: 'Owner', editor: 'Can edit', viewer: 'Can view' }[r]);
@@ -891,6 +893,53 @@ function editTripSheet() {
 
 /* ================= events ================= */
 function openExternal(url) { if (!url) return; if (NATIVE) { location.href = url; return; } window.open(url, '_blank', 'noopener'); }
+function swipeDelete(key) {
+  const [kind, a, b] = key.split('|');
+  if (kind === 'stop') { const s = dayStops(+a).find(x => x.key === b); if (s) removeStop(+a, s); return; }
+  if (kind === 'place') { const p = E.places.find(x => x.id === a); E.places = E.places.filter(x => x.id !== a); E.deleted.push(a); logAct('removed', `${p?.name || 'a place'} from Places to visit`); }
+  if (kind === 'res') { const r = E.reservations.find(x => x.id === a); E.reservations = E.reservations.filter(x => x.id !== a); E.deleted.push(a); logAct('deleted the booking', r?.title || ''); }
+  if (kind === 'exp') { const x = E.expenses.find(y => y.id === a); E.expenses = E.expenses.filter(y => y.id !== a); E.deleted.push(a); logAct('deleted the expense', x?.item || ''); }
+  refreshAll(); toast('Deleted');
+}
+
+/* Swipe gestures: a horizontal drag on a card slides it left; let go past half way and it stays open on its Delete
+   button. Vertical drags scroll as usual (touch-action: pan-y). A tap anywhere closes an open card. */
+const SWIPE_W = 96;
+let sw = null, openSw = null, swallowClick = false;
+const swCard = w => w.lastElementChild;
+function closeSwipe(w = openSw) { if (!w) return; w.classList.remove('open'); swCard(w).style.transform = ''; if (openSw === w) openSw = null; }
+main.addEventListener('pointerdown', e => {
+  const w = e.target.closest('.swipe');
+  if (openSw && openSw !== w) { closeSwipe(); swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); }
+  if (!w || e.target.closest('.swipe-del') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  sw = { w, x: e.clientX, y: e.clientY, dx: 0, drag: false, base: w.classList.contains('open') ? -SWIPE_W : 0 };
+});
+main.addEventListener('pointermove', e => {
+  if (!sw) return;
+  const mx = e.clientX - sw.x, my = e.clientY - sw.y;
+  if (!sw.drag) {
+    if (Math.abs(my) > 8 && Math.abs(my) > Math.abs(mx)) { sw = null; return; }
+    if (Math.abs(mx) < 8) return;
+    sw.drag = true; sw.w.classList.add('swiping'); try { sw.w.setPointerCapture(e.pointerId); } catch {}
+  }
+  sw.dx = Math.max(-SWIPE_W * 1.5, Math.min(0, sw.base + mx));
+  swCard(sw.w).style.transform = `translateX(${sw.dx}px)`;
+});
+const endSwipe = () => {
+  if (!sw) return; const { w, drag, dx } = sw; sw = null; if (!drag) return;
+  swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); w.classList.remove('swiping');
+  if (dx < -SWIPE_W / 2) { w.classList.add('open'); swCard(w).style.transform = `translateX(${-SWIPE_W - 8}px)`; openSw = w; }
+  else closeSwipe(w);
+};
+main.addEventListener('pointerup', endSwipe); main.addEventListener('pointercancel', endSwipe);
+document.addEventListener('click', e => {
+  if (swallowClick && !e.target.closest('.swipe-del')) { swallowClick = false; e.preventDefault(); e.stopPropagation(); return; }
+  swallowClick = false;
+  if (openSw && openSw.contains(e.target) && !e.target.closest('.swipe-del')) { e.preventDefault(); e.stopPropagation(); closeSwipe(); return; }
+  const del = e.target.closest('[data-swipedel]');
+  if (del) { e.preventDefault(); e.stopPropagation(); openSw = null; swipeDelete(del.dataset.swipedel); }
+}, true);
+
 document.addEventListener('click', async e => {
   const t = e.target;
   if (t.closest('[data-go-home]')) return go();

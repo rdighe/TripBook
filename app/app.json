@@ -33,7 +33,7 @@
         {
           "backgroundColor": "#ffffff",
           "image": "./assets/splash-icon.png",
-          "imageWidth": 120
+          "imageWidth": 220
         }
       ],
       [
@@ -46,7 +46,7 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#ff5a36"
+          "color": "#D9472F"
         }
       ],
       "expo-web-browser",
