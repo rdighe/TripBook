@@ -1,0 +1,11 @@
+{
+  "name": "tripbook",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "trip": "node tools/trip.mjs",
+    "deploy:web": "npm run build && node tools/deploy-web.mjs",
+    "deploy:server": "cd server && wrangler deploy"
+  }
+}

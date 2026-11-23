@@ -1,0 +1,6 @@
+node_modules/
+dist/
+trips/*/trip.json
+trips/*/docs-src/
+.wrangler/
+.DS_Store

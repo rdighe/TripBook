@@ -1,0 +1,14 @@
+name = "tripbook"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+# Live sync data (shared with the original trip-sync worker).
+[[d1_databases]]
+binding = "DB"
+database_name = "trip-sync"
+database_id = "12649a77-afd8-4169-b489-16c4c2cdd2c2"
+
+# Website files, uploaded by tools/deploy-web.mjs.
+[[kv_namespaces]]
+binding = "SITE"
+id = "f9cc7f8deab249b9be39d01e35565500"
