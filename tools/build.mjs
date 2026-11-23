@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WEB = join(ROOT, 'web'), DIST = join(ROOT, 'dist');
-// Nunito Sans (SIL Open Font License, tools/vendor/fonts/OFL.txt), inlined so the app has its type offline.
-const fonts = () => [400, 600, 700, 800, 900].map(w => `@font-face{font-family:"Nunito Sans";font-style:normal;font-weight:${w};font-display:swap;src:url(data:font/woff2;base64,${readFileSync(join(ROOT, `tools/vendor/fonts/nunito-sans-latin-${w}-normal.woff2`)).toString('base64')}) format("woff2")}`).join('\n') + '\n';
+// Bricolage Grotesque (display) and Figtree (text), variable, SIL Open Font License (tools/vendor/fonts/OFL-*.txt),
+// inlined so the app has its type offline.
+const face = (family, file, weights) => `@font-face{font-family:"${family}";font-style:normal;font-weight:${weights};font-display:swap;src:url(data:font/woff2;base64,${readFileSync(join(ROOT, 'tools/vendor/fonts', file)).toString('base64')}) format("woff2")}`;
+const fonts = () => [face('Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '200 800'), face('Figtree', 'figtree-latin-wght-normal.woff2', '300 900')].join('\n') + '\n';
 const html = readFileSync(join(WEB, 'index.html'), 'utf8')
   .replace('/*LEAFLET_CSS*/', () => readFileSync(join(ROOT, 'tools/vendor/leaflet.min.css'), 'utf8'))
   .replace('/*LEAFLET_JS*/', () => readFileSync(join(ROOT, 'tools/vendor/leaflet.min.js'), 'utf8'))

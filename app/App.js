@@ -75,6 +75,7 @@ export default function App() {
   const [locked, setLocked] = useState(false);
   const [checking, setChecking] = useState(true);
   const [viewer, setViewer] = useState(null); // { uri, name }
+  const [dark, setDark] = useState(false);
   const hasTrip = useRef(false);
   const web = useRef(null);
   const send = (fn, arg) => web.current?.injectJavaScript(`window.${fn} && window.${fn}(${JSON.stringify(arg)}); true;`);
@@ -118,6 +119,7 @@ export default function App() {
           if (s) send('tbSignedIn', s);
         } catch (err) { send('tbSignInError', String(err?.message || err)); }
       }
+      if (m.type === 'theme') setDark(!!m.dark);
       if (m.type === 'share') await Share.share({ message: m.message, url: m.url, title: m.title });
       if (m.type === 'open') {
         const uri = await writeTemp(m.name, m.b64);
@@ -138,8 +140,8 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <View style={styles.fill}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <View style={[styles.fill, dark && { backgroundColor: "#0e0f11" }]}>
         <WebView
           ref={web}
           source={{ html, baseUrl: BASE_URL }}

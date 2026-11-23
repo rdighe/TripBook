@@ -54,7 +54,7 @@ const posOf = s => s.lat != null ? { lat: s.lat, lng: s.lng, name: s.addr || s.t
 function dayStops(di) {
   const d = TRIP.days[di], hid = hiddenSet();
   const base = d.stops.map((s, i) => ({ ...s, ...(E.stopEdits[`${d.date}:b${i}`] || {}), key: 'b' + i, base: true })).filter(s => !hid.has(`${d.date}:${s.key}`));
-  const list = [...base, ...(E.stops[d.date] || []).map(s => ({ ...s, key: s.id, user: true }))];
+  const list = [...base, ...(E.stops[d.date] || []).map(s => ({ ...s, key: s.id, user: true, ...(s.ai ? { status: 'claude' } : {}) }))];
   const ord = E.order[d.date];
   if (ord) list.sort((a, b) => { const ia = ord.indexOf(a.key), ib = ord.indexOf(b.key); return (ia < 0 ? 1e3 + list.indexOf(a) : ia) - (ib < 0 ? 1e3 + list.indexOf(b) : ib); });
   let n = 0; list.forEach(s => { s._n = posOf(s) && s.status !== 'claude' && s.type !== 'note' && !isLodgePill(s) ? ++n : null; });
@@ -95,6 +95,8 @@ function legHTML(s, nxt) {
 }
 
 /* ---------- photos ---------- */
+const SHARED = () => PEOPLE.length > 1;
+const aiMark = (cls = '') => `<span class="marker ai ${cls}" title="Suggested by the assistant">${ic('sparkle', 'xs')}</span>`;
 const photoName = s => { const p = TRIP.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
 const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
 const tagFrom = desc => { if (!desc) return ''; const t = desc.split(/ (in|near|on|at|of) /)[0]; return t.length > 34 ? '' : cap(t); };
@@ -193,11 +195,15 @@ function render() {
   const dc = $('#dayChips'); if (dc) dc.style.top = $('#topbar').offsetHeight + 'px';
   $$('#tabbar .tab').forEach(b => b.toggleAttribute('aria-current', b.dataset.tab === (SUB[view] ? 'menu' : view)));
   const amb = $('#ambient'), cu = TRIP.cover?.url || ''; if (amb.dataset.u !== cu) { amb.dataset.u = cu; amb.innerHTML = cu ? `<img src="${esc(bigger(cu, 500))}" alt="">` : ''; }
+  if (view === 'itinerary') setTimeout(syncChips, 0);
   hydratePhotos(main); afterRender.forEach(f => f()); afterRender.length = 0;
   placeMap();
 }
 const afterRender = [];
+let refreshLater = null;
 function refreshAll() {
+  // Re-rendering restores the scroll position, which would cut short a day-chip jump that is still animating.
+  if (Date.now() < jumpingUntil) { clearTimeout(refreshLater); refreshLater = setTimeout(refreshAll, jumpingUntil - Date.now() + 60); return; }
   const a = document.activeElement;
   if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.value)) && main.contains(a)) { a.addEventListener('blur', () => setTimeout(refreshAll, 50), { once: true }); return; }
   const y = main.scrollTop, wy = scrollY; render(); renderMap(); main.scrollTop = y; scrollTo(0, wy); sendReminders();
@@ -227,12 +233,13 @@ function vOverview() {
     ${PRIVATE ? '' : section('files', 'Tickets and files', filesHTML())}`;
 }
 function placesHTML() {
+  afterRender.push(() => { const i = $('#placeAdd'); if (i) attachSearch(i, v => savePlace(v)); });
   return `${CAN_EDIT ? `<div class="search edit-only" style="margin-bottom:14px">${ic('pin')}<input class="field" id="placeAdd" placeholder="Add a place" autocomplete="off"></div>` : ''}
-    <div class="stack">${E.places.map(p => `<button class="card place" data-place="${p.id}"><span class="body"><span class="nm"><span class="marker plain" style="background:var(--coral)">${ic('bookmark', 'xs')}</span>${esc(p.name)}</span>
-      ${p.note ? `<span class="note">${esc(p.note)}</span>` : p.addr ? `<span class="note">${esc(p.addr)}</span>` : ''}<span class="tags">${tagSlot(p.name, p.lat != null ? p : null)}</span>${p.by ? `<span class="by">Saved by ${esc(p.by)}</span>` : ''}</span>
+    <div class="stack">${E.places.map(p => `<button class="card place" data-place="${p.id}"><span class="body"><span class="nm">${p.ai ? aiMark() : `<span class="marker plain" style="background:var(--coral)">${ic('bookmark', 'xs')}</span>`}${esc(p.name)}</span>
+      ${p.note ? `<span class="note">${esc(p.note)}</span>` : p.addr ? `<span class="note">${esc(p.addr)}</span>` : ''}<span class="tags">${tagSlot(p.name, p.lat != null ? p : null)}</span>${p.by && p.by !== ME && SHARED() ? `<span class="by">Saved by ${esc(p.by)}</span>` : ''}</span>
       ${photoSlot(p.name, p.lat != null ? p : null)}</button>`).join('') || `<p class="muted" style="margin:0">Save places you might want to go. Add them to a day when you decide.</p>`}</div>`;
 }
-afterRender.push(() => {});
+
 
 /* ================= Itinerary ================= */
 function dayHTML(di) {
@@ -253,15 +260,15 @@ function stopHTML(d, di, s) {
   const p = posOf(s), sug = s.status === 'claude', sel = selKey === di + '|' + s.key;
   if (isLodgePill(s)) return `<button class="lodge" data-stop="${di}|${s.key}"><span class="bdg">${ic('bed')}</span><span class="nm">${esc(lodgeName(s))}</span><span class="caps">${/^check out/i.test(s.title) ? 'Check out' : 'Check in'}</span></button>`;
   const r = allReservations().find(x => x.id === s.res);
-  const marker = sug ? `<span class="marker ghost">${ic('bulb', 'xs')}</span>` : s.type === 'note' ? `<span class="marker ghost">${ic('note', 'xs')}</span>` : s._n ? `<span class="marker" style="background:${d.color};color:${d.color}"><span style="color:#fff">${s._n}</span></span>` : `<span class="marker ghost">${ic(KIND_ICON[s.type] || 'pin', 'xs')}</span>`;
+  const marker = sug ? aiMark() : s.type === 'note' ? `<span class="marker ghost">${ic('note', 'xs')}</span>` : s._n ? `<span class="marker" style="background:${d.color};color:${d.color}"><span style="color:#fff">${s._n}</span></span>` : `<span class="marker ghost">${ic(KIND_ICON[s.type] || 'pin', 'xs')}</span>`;
   const name = photoName(s), near = p && !p.world ? p : null, photo = wantsPhoto(s) && !PRIVATE ? photoSlot(name, near) : '';
   return `<button class="card place${sug ? ' suggest' : ''}${sel ? ' sel' : ''}" data-stop="${di}|${s.key}"><span class="body">
-      ${sug ? '<span class="caps">Suggestion</span>' : ''}<span class="nm">${marker}<span>${esc(s.title)}</span></span>
+      ${sug ? '<span class="caps">Suggested by the assistant</span>' : ''}<span class="nm">${marker}<span>${esc(s.title)}</span></span>
       ${s.time && !sug ? `<span class="info">${ic('clock', 'sm')}${esc(s.time)}</span>` : ''}
       ${s.note ? `<span class="note">${esc(s.note)}</span>` : ''}
       <span class="tags">${s.status === 'pending' ? '<span class="tag warn">Not confirmed</span>' : ''}${s.flag ? `<span class="tag warn">${esc(s.flag.length > 40 ? s.flag.slice(0, 38) + '…' : s.flag)}</span>` : ''}${r && !PRIVATE && r.conf ? `<span class="tag">${ic(KIND_ICON[r.kind] || 'ticket', 'xs')}&nbsp;${esc(r.conf)}</span>` : ''}${wantsPhoto(s) ? tagSlot(name, near) : ''}</span>
-      ${s.user && s.by ? `<span class="by">Added by ${esc(s.by)}</span>` : ''}
-      ${sug && CAN_EDIT ? `<span class="edit-only" style="margin-top:4px"><span class="btn sm black" role="button" data-adopt="${di}|${s.key}">${ic('plus', 'sm')}Add to day</span></span>` : ''}
+      ${s.user && s.by && s.by !== ME && SHARED() && !sug ? `<span class="by">Added by ${esc(s.by)}</span>` : ''}
+      ${sug && CAN_EDIT ? `<span class="edit-only" style="margin-top:4px"><span class="btn sm adopt" role="button" data-adopt="${di}|${s.key}">${ic('plus', 'sm')}Add to day</span></span>` : ''}
     </span>${photo}</button>`;
 }
 function vItinerary() {
@@ -276,11 +283,28 @@ function addStop(di, v, extra = {}) {
   if (E.order[date]) E.order[date].push(E.stops[date].at(-1).id);
   logAct('added', `${v.name} to ${dayLabel(di)}`); refreshAll(); toast(`Added to ${dayName(date)}`);
 }
+/* Day chips: scroll the page (the window on phones, the content column on desktop) to a day without letting the
+   scroll-tracking below fight the animation, and keep the chosen chip centred in its row. */
+let jumpingUntil = 0;
+function centerChip(di, smooth) {
+  const row = $('#dayChips'), c = row?.querySelector(`[data-day="${di}"]`); if (!c) return;
+  row.scrollTo({ left: c.offsetLeft - (row.clientWidth - c.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'auto' });
+}
+function pressChip(di) { $$('#dayChips .chip').forEach(c => c.setAttribute('aria-pressed', +c.dataset.day === di)); }
 function jumpDay(di) {
   chipDay = di; if (view !== 'itinerary') { view = 'itinerary'; history.replaceState(null, '', location.pathname + location.search + '#itinerary'); render(); }
-  $$('#dayChips .chip').forEach(c => c.setAttribute('aria-pressed', +c.dataset.day === di));
-  $(`#dayChips [data-day="${di}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  const el = $('#day-' + di); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  pressChip(di); centerChip(di, true);
+  const el = $('#day-' + di);
+  if (el) {
+    // Photos loading mid-scroll can move the day, so aim again as the animation ends.
+    const aim = behavior => {
+      const offset = ($('#topbar')?.offsetHeight || 0) + ($('#dayChips')?.offsetHeight || 0) + 4, dy = el.getBoundingClientRect().top - (desktop() ? main.getBoundingClientRect().top : 0) - offset;
+      if (Math.abs(dy) < 3) return;
+      if (desktop()) main.scrollTo({ top: main.scrollTop + dy, behavior }); else window.scrollTo({ top: scrollY + dy, behavior });
+    };
+    jumpingUntil = Date.now() + 1800; aim('smooth');
+    setTimeout(() => aim('smooth'), 700); setTimeout(() => aim('auto'), 1500);
+  }
   mapDay = di; renderMap(); fitDay(di);
 }
 function optimizeDay(di) {
@@ -309,11 +333,26 @@ function dayRouteUrl(di) {
 async function dayMenu(di) {
   const url = dayRouteUrl(di);
   const a = await actionSheet(fmtShort(TRIP.days[di].date), [{ label: 'Show on map', icon: 'map', value: 'map' }, ...(url ? [{ label: 'Open route in Google Maps', icon: 'dir', value: 'gm' }] : []),
-    ...(CAN_EDIT ? [{ label: 'Optimize route', icon: 'route', value: 'opt', sub: 'Shortest order between the first and last place' }, { label: 'Add a note', icon: 'note', value: 'note' }] : [])]);
+    ...(CAN_EDIT ? [{ label: 'Suggest things to do', icon: 'sparkle', value: 'ideas', sub: 'Ideas from the assistant, added as suggestions' }, { label: 'Optimize route', icon: 'route', value: 'opt', sub: 'Shortest order between the first and last place' }, { label: 'Add a note', icon: 'note', value: 'note' }] : [])]);
   if (a === 'map') openMap(di);
   if (a === 'gm') openExternal(url);
   if (a === 'opt') optimizeDay(di);
+  if (a === 'ideas') suggestForDay(di);
   if (a === 'note') noteSheet(di);
+}
+/* Ask the assistant for a few things to do on one day and add them to it as suggestions (with map pins when found). */
+async function suggestForDay(di) {
+  const d = TRIP.days[di], near = dayStops(di).filter(s => s.status !== 'claude').map(s => posOf(s)?.name || s.title).slice(0, 6).join('; ');
+  toast('Asking the assistant…');
+  try {
+    const r = await apiFetch(`/api/trips/${TRIP_ID}/assist`, { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', text: `Suggest 3 specific things to do on ${fmtShort(d.date)}${dayTitle(d) ? ' (' + dayTitle(d) + ')' : ''} that fit around what's already planned that day: ${near || 'nothing yet'}. Keep them close to those places. List each in places.` }] }) });
+    const places = (r.places || []).slice(0, 4); if (!places.length) return toast('No suggestions this time; try again');
+    for (const p of places) {
+      let geo = {}; try { const x = (await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent([p.name, p.area].filter(Boolean).join(', '))}`)).json())[0]; if (x) geo = { lat: +x.lat, lng: +x.lon }; } catch {}
+      (E.stops[d.date] ||= []).push({ id: uid(), type: 'idea', ai: true, title: p.name, addr: p.area || '', lat: geo.lat ?? null, lng: geo.lng ?? null, time: '', note: p.why || '', by: ME, at: now(), upd: now() });
+    }
+    logAct('asked for suggestions for', dayLabel(di)); if (!showIdeas) { showIdeas = true; store.set('ideas', true); } refreshAll(); toast(`${places.length} suggestions added to ${dayName(d.date)}`);
+  } catch (e) { toast(e.message); }
 }
 function noteSheet(di) {
   openSheet({ title: 'Add a note', left: 'Cancel', right: 'Add', body: `<textarea class="field" id="noteText" placeholder="Pick up the keys from reception" autofocus></textarea>`,
@@ -377,6 +416,7 @@ function moveToDay(di, s, nd, upd = {}) {
 }
 function adopt(di, key) {
   const s = dayStops(di).find(x => x.key === key); if (!s) return;
+  if (s.user) { const u = (E.stops[TRIP.days[di].date] || []).find(x => x.id === key); if (u) { delete u.ai; u.upd = now(); u.updBy = ME; } logAct('added', `${s.title} to ${dayLabel(di)}`); refreshAll(); return toast(`Added to ${dayName(TRIP.days[di].date)}`); }
   const p = posOf(s), d = TRIP.days[di], id = uid(), ord = dayStops(di).map(x => x.key);
   ord[ord.indexOf(key)] = id;
   E.hidden.push(`${d.date}:${key}`);
@@ -442,7 +482,7 @@ function initMap() {
   layer = L.layerGroup().addTo(map);
   renderMap(); mapDay >= 0 ? fitDay(mapDay) : fitAll();
 }
-const pinIcon = (cls, color, label) => L.divIcon({ className: '', html: `<div class="pin ${cls}" style="${color ? 'background:' + color : ''}">${label}</div>`, iconSize: [34, 34], iconAnchor: [17, 17], popupAnchor: [0, -17] });
+const pinIcon = (cls, color, label) => { const z = /idea/.test(cls) ? 24 : 28; return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="${color ? 'background:' + color : ''}">${label}</div>`, iconSize: [z, z], iconAnchor: [z / 2, z / 2], popupAnchor: [0, -z / 2] }); };
 function renderMap() {
   if (!map) return; layer.clearLayers(); markers = {};
   TRIP.days.forEach((d, di) => {
@@ -452,7 +492,7 @@ function renderMap() {
       const idea = s.status === 'claude'; if (idea && (!showIdeas || dim)) return;
       if (!idea && !p.world) pts.push([p.lat, p.lng]);
       if (isLodgePill(s) && !s._n) { /* hotels show once, as a bed pin */ }
-      const label = idea ? '' : isLodgePill(s) ? '' : s._n;
+      const label = idea ? ic('sparkle', 'xs') : isLodgePill(s) ? '' : s._n;
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(`${idea ? 'idea' : ''}${dim ? ' dim' : ''}${selKey === di + '|' + s.key ? ' sel' : ''}`, idea ? '' : d.color, label), zIndexOffset: dim ? -500 : 0, title: s.title });
       m.on('click', () => stopSheet(di, s.key)); m.addTo(layer); markers[di + '|' + s.key] = m;
     });
@@ -514,33 +554,111 @@ function resSheet(id) {
     const d = e.target.closest('[data-delres]'); if (d && confirm('Delete this booking for everyone?')) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct('deleted the booking', r.title); api.close(); refreshAll(); }
   }) });
 }
-function addResSheet(kind = 'flight') {
+const RES_CAT = { flight: 'Flights', lodging: 'Lodging', car: 'Transport', transfer: 'Transport', food: 'Food' };
+const inTrip = d => d && d >= TRIP.start && d <= TRIP.end;
+/* Save a reservation and, when asked, its itinerary stops (check-in and check-out for lodging, each leg for flights)
+   and its cost as an expense. Returns the reservation id. */
+function createReservation(d) {
+  const id = uid(), t = now(), amt = +d.amt || 0, cur = d.cur || LOCAL;
+  const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
+  const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
+  const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
+    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t };
+  E.reservations.push(r);
+  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: t });
+  if (d.toDay) {
+    const stop = (date, x) => { if (inTrip(date)) (E.stops[date] ||= []).push({ id: uid(), type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: ME, at: t, upd: t, ...x }); };
+    const segs = (d.segments || []).filter(g => inTrip(g.date));
+    if (d.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
+    else stop(d.date, { title: d.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
+    if (d.kind === 'lodging' && d.until) stop(d.until, { title: `Check out · ${r.title}`, time: d.untilTime || '' });
+  }
+  logAct('added the reservation', r.title);
+  return id;
+}
+async function uploadFile(file, res) {
+  const r = await fetch(`/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(file.name)}&res=${encodeURIComponent(res)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed');
+}
+/* Read a booking confirmation (PDF, saved email or screenshot) with the assistant and return what it found. */
+async function readConfirmation(file) {
+  if (file.size > 15e6) throw new Error(`${file.name} is over 15 MB`);
+  const type = file.type || (/\.eml$/i.test(file.name) ? 'message/rfc822' : /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
+  const r = await fetch(`/api/trips/${TRIP_ID}/extract?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': type }, body: file });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Couldn’t read that file');
+  if (!j.bookings?.length) throw new Error('No booking details found in that file');
+  return j.bookings;
+}
+function pickConfirmation() {
+  return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf,.eml,application/pdf,message/rfc822,image/*'; i.hidden = true; document.body.appendChild(i); i.onchange = () => { res(i.files[0] || null); i.parentNode && i.parentNode.removeChild(i); }; i.click(); });
+}
+async function importConfirmation(file) {
+  file ||= await pickConfirmation(); if (!file) return;
+  toast(`Reading ${file.name}…`);
+  try { const found = await readConfirmation(file); addResSheet(found[0].kind || 'other', { found, file }); }
+  catch (e) { toast(e.message); }
+}
+function addResSheet(kind = 'flight', imported = null) {
+  let found = imported?.found || null, file = imported?.file || null, pick = 0;
   openSheet({ title: 'Add reservation', left: 'Cancel', right: 'Add', body: `<form id="resForm">
+    <div class="import-box edit-only" id="importBox"></div>
     <label class="form-row"><span>Type</span><select class="field" name="kind">${Object.entries(RES_KINDS).map(([k, v]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${v[2]}</option>`).join('')}</select></label>
-    <label class="form-row"><span>Name</span><input class="field" name="title" placeholder="Hotel, flight number, restaurant…" required autofocus></label>
+    <label class="form-row"><span>Name</span><input class="field" name="title" placeholder="Hotel, flight number, restaurant…" required></label>
     <label class="form-row"><span>Confirmation number</span><input class="field" name="conf" autocapitalize="characters"></label>
-    <div class="form-grid"><label class="form-row"><span>Date</span><input class="field" type="date" name="date" value="${TRIP.start}" min="${TRIP.start}" max="${TRIP.end}"></label><label class="form-row"><span>Time</span><input class="field" type="time" name="time"></label></div>
-    <div class="form-grid"><label class="form-row"><span>Until (optional)</span><input class="field" type="date" name="until"></label><label class="form-row"><span>Phone</span><input class="field" type="tel" name="phone"></label></div>
+    <div class="form-grid"><label class="form-row"><span>Date</span><input class="field" type="date" name="date" value="${TRIP.start}"></label><label class="form-row"><span>Time</span><input class="field" type="time" name="time"></label></div>
+    <div class="form-grid"><label class="form-row"><span>Until (optional)</span><input class="field" type="date" name="until"></label><label class="form-row"><span>Until time</span><input class="field" type="time" name="untilTime"></label></div>
     <label class="form-row"><span>Address</span><span class="search">${ic('search')}<input class="field" name="address" placeholder="Search for the place" autocomplete="off"></span></label>
+    <label class="form-row"><span>Phone</span><input class="field" type="tel" name="phone"></label>
     <label class="form-row"><span>Notes</span><textarea class="field" name="details"></textarea></label>
     <div class="form-grid"><label class="form-row"><span>Cost</span><input class="field" name="amt" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label class="form-row"><span>Currency</span><select class="field" name="cur"><option>${LOCAL}</option>${LOCAL !== 'USD' ? '<option>USD</option>' : ''}</select></label></div>
     <label class="check"><input type="checkbox" name="paid" checked> Already paid</label>
-    <label class="check"><input type="checkbox" name="toDay" checked> Add to the itinerary on that date</label><button hidden></button></form>`,
+    <label class="check"><input type="checkbox" name="toDay" checked> Add to the itinerary</label><button hidden></button></form>`,
     onRight: api => api.el.querySelector('form').requestSubmit(),
     mount: api => {
-      const f = api.el.querySelector('form'); let place = null;
+      const f = api.el.querySelector('form'), box = api.el.querySelector('#importBox'); let place = null;
       attachSearch(f.address, v => { place = v; f.address.value = v.name + (v.addr ? ', ' + v.addr : ''); });
-      f.onsubmit = e => {
-        e.preventDefault(); const F = new FormData(f), id = uid(), date = F.get('date'), time = F.get('time'), amt = +F.get('amt') || 0, cur = F.get('cur'), kind2 = F.get('kind');
-        const r = { id, kind: kind2, title: F.get('title').trim(), conf: F.get('conf').trim(), when: [date && fmtShort(date), time, F.get('until') && '– ' + fmtShort(F.get('until'))].filter(Boolean).join(' '),
+      const drawBox = (busy = '') => {
+        box.innerHTML = busy ? `<div class="import-row">${ic('sparkle')}<span>${esc(busy)}</span></div>`
+          : found ? `<div class="import-row">${ic('sparkle')}<span><b>Filled in from ${esc(file?.name || 'your file')}</b><small>Check the details before adding. The file is attached to the reservation.</small></span></div>
+            ${found.length > 1 ? `<div class="chips-row">${found.map((b, i) => `<button type="button" class="chip" data-pickfound="${i}" aria-pressed="${i === pick}">${esc(b.title || 'Booking ' + (i + 1))}</button>`).join('')}</div>
+              <button type="button" class="btn sm black" data-addall>${ic('plus', 'sm')}Add all ${found.length}</button>` : ''}`
+          : `<button type="button" class="import-row btn-like" data-import>${ic('clip')}<span><b>Fill in from a confirmation</b><small>Upload a PDF, a saved email (.eml) or a screenshot</small></span></button>`;
+      };
+      const fill = b => {
+        f.kind.value = RES_KINDS[b.kind] ? b.kind : 'other'; f.title.value = b.title || ''; f.conf.value = b.conf || '';
+        f.date.value = b.date || ''; f.time.value = b.time || ''; f.until.value = b.endDate || ''; f.untilTime.value = b.endTime || '';
+        f.address.value = b.address || ''; place = null; f.phone.value = b.phone || '';
+        f.details.value = [b.details, b.provider && `Booked with ${b.provider}`, b.cancel && `Cancellation: ${b.cancel}`].filter(Boolean).join('\n');
+        f.amt.value = b.amount || ''; if (b.currency && [...f.cur.options].some(o => o.value === b.currency)) f.cur.value = b.currency;
+        f.paid.checked = b.paid !== false;
+      };
+      const geocode = async b => { if (!b.address || !navigator.onLine) return {}; try { const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(b.address)}`); const [x] = await r.json(); return x ? { lat: +x.lat, lng: +x.lon } : {}; } catch { return {}; } };
+      const fromFound = async b => ({ kind: RES_KINDS[b.kind] ? b.kind : 'other', title: b.title || 'Booking', conf: b.conf, date: b.date, time: b.time, until: b.endDate, untilTime: b.endTime, address: b.address, phone: b.phone,
+        details: b.details, provider: b.provider, cancel: b.cancel, amt: b.amount, cur: b.currency === 'USD' ? 'USD' : LOCAL === b.currency ? LOCAL : '', paid: b.paid !== false, toDay: true, segments: b.segments, ...(await geocode(b)) });
+      drawBox(); if (found) fill(found[0]);
+      box.addEventListener('click', async e => {
+        if (e.target.closest('[data-import]')) {
+          const fl = await pickConfirmation(); if (!fl) return; drawBox(`Reading ${fl.name}…`);
+          try { found = await readConfirmation(fl); file = fl; pick = 0; fill(found[0]); } catch (err) { toast(err.message); found = null; }
+          drawBox(); return;
+        }
+        const pf = e.target.closest('[data-pickfound]'); if (pf) { pick = +pf.dataset.pickfound; fill(found[pick]); drawBox(); return; }
+        if (e.target.closest('[data-addall]')) {
+          drawBox('Adding…'); const ids = [];
+          for (const b of found) ids.push(createReservation(await fromFound(b)));
+          if (file) try { await uploadFile(file, ids[0]); } catch (err) { toast(err.message); }
+          api.close(); await loadFiles(); refreshAll(); toast(`Added ${found.length} reservations`);
+        }
+      });
+      f.onsubmit = async e => {
+        e.preventDefault(); const F = new FormData(f), b = found?.[pick];
+        const id = createReservation({ kind: F.get('kind'), title: F.get('title').trim(), conf: F.get('conf').trim(), date: F.get('date'), time: F.get('time'), until: F.get('until'), untilTime: F.get('untilTime'),
           address: F.get('address').trim(), lat: place?.lat ?? null, lng: place?.lng ?? null, phone: F.get('phone').trim(), details: F.get('details').trim(),
-          cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (F.get('paid') ? 'paid' : 'owed') : '', by: ME, at: now(), upd: now() };
-        E.reservations.push(r);
-        if (amt) E.expenses.push({ id: uid(), item: r.title, cat: { flight: 'Flights', lodging: 'Lodging', car: 'Transport', transfer: 'Transport', food: 'Food' }[kind2] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: F.get('paid') ? 'paid' : 'owed', paidBy: F.get('paid') ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: now() });
-        const di = TRIP.days.findIndex(d => d.date === date);
-        if (F.get('toDay') && di >= 0) (E.stops[date] ||= []).push({ id: uid(), type: kind2 === 'other' ? 'place' : kind2, title: kind2 === 'lodging' ? `Check in · ${r.title}` : r.title, addr: r.address, lat: r.lat, lng: r.lng, time, note: r.conf ? `Confirmation ${r.conf}` : '', res: id, by: ME, at: now(), upd: now() });
-        logAct('added the reservation', r.title); api.close(); refreshAll(); toast('Reservation added');
+          amt: F.get('amt'), cur: F.get('cur'), paid: !!F.get('paid'), toDay: !!F.get('toDay'), segments: b && b.kind === F.get('kind') ? b.segments : null,
+          ...(place || !b ? {} : await geocode({ address: F.get('address').trim() })) });
+        api.close(); refreshAll(); toast('Reservation added');
+        if (file) { try { await uploadFile(file, id); await loadFiles(); refreshAll(); } catch (err) { toast(err.message); } }
       };
     } });
 }
@@ -671,12 +789,12 @@ async function ask(q) {
   catch (e) { chat.push({ role: 'model', text: e.message }); }
   asking = false; chat = chat.slice(-30); store.set('chat', chat); if (view === 'explore') { render(); $('#ask')?.scrollIntoView({ block: 'end' }); }
 }
-function savePlace(v, note = '') { E.places.push({ ...v, note, id: uid(), by: ME, at: now() }); logAct('saved', `${v.name} to Places to visit`); refreshAll(); toast('Saved to Places to visit'); }
+function savePlace(v, note = '', ai = false) { E.places.push({ ...v, note, id: uid(), by: ME, at: now(), ...(ai ? { ai: true } : {}) }); logAct('saved', `${v.name} to Places to visit`); refreshAll(); toast('Saved to Places to visit'); }
 async function saveSuggested(p) {
   toast(`Finding ${p.name}…`);
   try { const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent([p.name, p.area].filter(Boolean).join(', '))}`); const [x] = await r.json();
-    savePlace(x ? { name: p.name, addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon } : { name: p.name, addr: p.area || '' }, p.why || ''); }
-  catch { savePlace({ name: p.name, addr: p.area || '' }, p.why || ''); }
+    savePlace(x ? { name: p.name, addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon } : { name: p.name, addr: p.area || '' }, p.why || '', true); }
+  catch { savePlace({ name: p.name, addr: p.area || '' }, p.why || '', true); }
 }
 function placeSheet(id) {
   const p = E.places.find(x => x.id === id); if (!p) return;
@@ -718,7 +836,7 @@ function vMenu() {
   const item = (attr, i, l, sub = '', cls = '') => `<button class="row-link ${cls}" ${attr}>${ic(i)}<span class="grow">${l}${sub ? `<small>${sub}</small>` : ''}</span>${ic('chev-r', 'sm')}</button>`;
   return `<section class="band"><h1 class="h-l" style="margin-bottom:8px">Trip</h1>
       ${item('data-view="people"', 'people', 'Tripmates and sharing', `${PEOPLE.length} on this trip`)}${PRIVATE ? '' : item('data-view="files"', 'clip', 'Files', `${FILES.length + TRIP.docs.length} files and tickets`)}${item('data-view="activity"', 'history', 'Activity', 'Who changed what')}
-      ${CAN_EDIT ? item('data-edittrip class="edit-only"', 'pencil', 'Rename or change dates') : ''}</section>
+      ${CAN_EDIT ? item('data-edittrip class="edit-only"', 'pencil', 'Rename or change dates') : ''}${item('data-appearance', 'layers', 'Appearance', { light: 'Light', dark: 'Dark', system: 'Match system' }[themePref()])}</section>
     <section class="band"><h2 class="h-m" style="margin-bottom:8px">Export</h2>
       ${item('data-ics', 'calendar', 'Add to calendar')}${item('data-kml', 'map', 'Export places for Google Maps', 'A KML file for Google My Maps')}${item('data-print', 'print', 'Print itinerary')}${item('data-export', 'download', 'Back up my changes')}
       ${item('data-ideas', 'bulb', showIdeas ? 'Hide suggestions' : 'Show suggestions')}</section>
@@ -746,9 +864,10 @@ async function tripMenu() {
 }
 async function exportMenu() { const a = await actionSheet('Export', [{ label: 'Add to calendar', icon: 'calendar', value: 'ics' }, { label: 'Export places for Google Maps', icon: 'map', value: 'kml' }, { label: 'Print itinerary', icon: 'print', value: 'print' }]); ({ ics: exportICS, kml: exportKML, print: printIt })[a]?.(); }
 async function addMenu() {
-  const a = await actionSheet('Add to trip', [{ label: 'Place', icon: 'pin', value: 'place', sub: 'To a day, or to Places to visit' }, { label: 'Reservation', icon: 'ticket', value: 'res', sub: 'Flight, lodging, rental car, restaurant' }, { label: 'Expense', icon: 'wallet', value: 'exp' }, { label: 'Note', icon: 'note', value: 'note' }, { label: 'File', icon: 'clip', value: 'file' }, { label: 'To-do', icon: 'checklist', value: 'todo' }]);
+  const a = await actionSheet('Add to trip', [{ label: 'Place', icon: 'pin', value: 'place', sub: 'To a day, or to Places to visit' }, { label: 'Reservation', icon: 'ticket', value: 'res', sub: 'Flight, lodging, rental car, restaurant' }, { label: 'Import a confirmation', icon: 'sparkle', value: 'import', sub: 'From a PDF, saved email or screenshot' }, { label: 'Expense', icon: 'wallet', value: 'exp' }, { label: 'Note', icon: 'note', value: 'note' }, { label: 'File', icon: 'clip', value: 'file' }, { label: 'To-do', icon: 'checklist', value: 'todo' }]);
   if (a === 'place') { show('itinerary'); setTimeout(() => { const i = $(`[data-add="${chipDay}"]`); i?.scrollIntoView({ block: 'center' }); i?.focus(); }, 80); }
   if (a === 'res') addResSheet();
+  if (a === 'import') importConfirmation();
   if (a === 'exp') expenseSheet();
   if (a === 'note') noteSheet(chipDay);
   if (a === 'file') pickFile('');
@@ -821,6 +940,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-kml]')) return exportKML();
   if (t.closest('[data-print]')) return printIt();
   if (t.closest('[data-edittrip]')) return editTripSheet();
+  if (t.closest('[data-appearance]')) return appearanceSheet().then(() => view === 'menu' && render());
   if (t.closest('[data-export]')) return saveFile(`tripbook-${ME.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify({ v: 2, by: ME, edits: E }));
   if (t.closest('[data-signout]')) return signOut();
   if (t.closest('[data-leave]') && confirm('Leave this trip? You can rejoin with an invite link.')) { try { await apiFetch(`/api/trips/${TRIP_ID}/leave`, { method: 'POST' }); go(); } catch (err) { toast(err.message); } return; }
@@ -841,7 +961,12 @@ document.addEventListener('input', e => {
 });
 let notesDirty = false;
 document.addEventListener('focusout', e => { if (e.target.id === 'notes' && notesDirty) { notesDirty = false; logAct('edited', 'the notes'); } });
-const syncChips = () => { if (view !== 'itinerary') return; const days = $$('.day'); let cur = 0; const top = ($('#topbar')?.offsetHeight || 0) + 70; days.forEach(d => { if (d.getBoundingClientRect().top < top + 40) cur = +d.dataset.d; }); if (cur !== chipDay) { chipDay = cur; $$('#dayChips .chip').forEach(c => c.setAttribute('aria-pressed', +c.dataset.day === cur)); $(`#dayChips [data-day="${cur}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' }); if (desktop()) { mapDay = cur; renderMap(); } } };
+const syncChips = () => {
+  if (view !== 'itinerary' || Date.now() < jumpingUntil) return;
+  const top = ($('#topbar')?.offsetHeight || 0) + ($('#dayChips')?.offsetHeight || 0) + 40; let cur = 0;
+  $$('.day').forEach(d => { if (d.getBoundingClientRect().top < top) cur = +d.dataset.d; });
+  if (cur !== chipDay) { chipDay = cur; pressChip(cur); centerChip(cur, false); if (desktop()) { mapDay = cur; renderMap(); } }
+};
 addEventListener('scroll', syncChips, { passive: true }); main.addEventListener('scroll', syncChips, { passive: true });
 
 /* ================= merge & sync ================= */

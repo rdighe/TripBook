@@ -9,6 +9,23 @@ const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; 
 const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
 const LSJ = { get(k, d) { try { const v = JSON.parse(LS.get(k)); return v ?? d; } catch { return d; } }, set(k, v) { LS.set(k, JSON.stringify(v)); } };
 function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
+
+/* Appearance: light unless the reader picks dark or the system setting (the choice is kept on this device). */
+function applyTheme(pref) {
+  const dark = pref === 'dark' || (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=color-scheme]')?.setAttribute('content', dark ? 'dark' : 'light');
+  document.getElementById('themeColor')?.setAttribute('content', dark ? '#0e0f11' : '#f3f4f6');
+  postNative({ type: 'theme', dark });
+}
+const themePref = () => { try { return localStorage.getItem('tb:theme') || 'light'; } catch { return 'light'; } };
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => themePref() === 'system' && applyTheme('system'));
+async function appearanceSheet() {
+  const cur = themePref(), mark = v => v === cur ? ' ✓' : '';
+  const a = await actionSheet('Appearance', [{ label: 'Light' + mark('light'), value: 'light' }, { label: 'Dark' + mark('dark'), value: 'dark' }, { label: 'Match system' + mark('system'), value: 'system', sub: 'Follow your device’s light or dark setting' }]);
+  if (!a) return; try { localStorage.setItem('tb:theme', a); } catch {} applyTheme(a);
+}
+document.addEventListener('DOMContentLoaded', () => applyTheme(themePref()));
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
 
 /* People: a stable colour per person, initials, display name. */
@@ -169,9 +186,11 @@ async function showHome() {
     if (e.target.closest('#meBtn')) {
       const a = await actionSheet(me.name || me.email, [
         { label: 'Join a trip with a link', icon: 'people', value: 'join' },
+        { label: 'Appearance', icon: 'layers', value: 'theme' },
         { label: 'Sign out', icon: 'signout', value: 'out' },
         { label: 'Delete account', icon: 'trash', value: 'del', danger: true, sub: 'Removes you and trips only you are on' }]);
       if (a === 'out') signOut();
+      if (a === 'theme') appearanceSheet();
       if (a === 'join') { const v = prompt('Paste the invite link'); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }
       if (a === 'del') {
         if (!confirm('Delete your TripBook account? Trips only you are on are deleted. Trips you share stay with your tripmates.')) return;

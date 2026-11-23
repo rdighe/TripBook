@@ -21,6 +21,7 @@
 //   GET    /api/trips/:id/files/:fileId    the file
 //   DELETE /api/trips/:id/files/:fileId    editors and owners
 //   POST   /api/trips/:id/assist {messages}-> {answer, places}  trip assistant (Gemini), any tripmate
+//   POST   /api/trips/:id/extract?name= (raw PDF, .eml or image) -> {bookings}   read a confirmation, editors and owners
 import { authenticate } from './auth.js';
 
 const MAX_STATE = 1024 * 1024;
@@ -260,25 +261,46 @@ export async function handleApi(req, env, url) {
   }
 
   if (sub === 'assist' && M === 'POST') return assist(env, tripId, me, await body());
+  if (sub === 'extract' && M === 'POST') { if (!can('editor')) return err(403, 'Viewers cannot add reservations'); return extract(env, tripId, req, url); }
 
   return err(404, 'Not found');
 }
 
 /* ---------- Trip assistant (Gemini) ---------- */
 const ASSIST_MODEL = 'gemini-flash-latest'; // Google's current Flash model (older pinned versions get retired for new keys)
-function tripContext(doc, extra) {
+/* Merge every device's changes the way the app does (union by id, newest wins, deletions win) for the assistant. */
+async function mergedState(env, tripId) {
+  const { results } = await env.DB.prepare('SELECT data FROM tb_states WHERE trip_id = ? ORDER BY updated').bind(tripId).all();
+  const E = { stops: {}, places: [], reservations: [], dayTitles: {}, notes: { text: '', at: 0 }, deleted: new Set() };
+  const byId = (list, add) => { const m = new Map(list.map(x => [x.id, x])); for (const x of add || []) { if (!x?.id) continue; const c = m.get(x.id); if (!c || (x.upd || x.at || 0) >= (c.upd || c.at || 0)) m.set(x.id, x); } return [...m.values()]; };
+  for (const r of results) {
+    let o; try { o = JSON.parse(r.data); } catch { continue; }
+    (o.deleted || []).forEach(id => E.deleted.add(id));
+    for (const [d, list] of Object.entries(o.stops || {})) E.stops[d] = byId(E.stops[d] || [], list);
+    E.places = byId(E.places, o.places); E.reservations = byId(E.reservations, o.reservations);
+    for (const [k, v] of Object.entries(o.dayTitles || {})) if (!E.dayTitles[k] || (v.at || 0) > (E.dayTitles[k].at || 0)) E.dayTitles[k] = v;
+    if ((o.notes?.at || 0) >= E.notes.at && o.notes?.text != null) E.notes = o.notes;
+  }
+  const live = x => !E.deleted.has(x.id);
+  for (const d of Object.keys(E.stops)) E.stops[d] = E.stops[d].filter(live);
+  E.places = E.places.filter(live); E.reservations = E.reservations.filter(live);
+  return E;
+}
+function tripContext(doc, E) {
   const lines = [`Trip: ${doc.title} (${doc.start} to ${doc.end}).`];
   if (doc.diet) lines.push(`Travellers' diet: ${doc.diet}.`);
   const P = doc.places || {};
   for (const d of doc.days || []) {
-    const stops = [...(d.stops || []).filter(s => s.status !== 'claude'), ...((extra.stops || {})[d.date] || [])]
-      .map(s => `${s.time ? s.time + ' ' : ''}${s.title}${P[s.place] ? ' @ ' + P[s.place].name : s.addr ? ' @ ' + s.addr : ''}`);
-    lines.push(`${d.date} ${d.title || ''}: ${stops.join('; ') || 'nothing planned'}`);
+    const fmt = s => `${s.time ? s.time + ' ' : ''}${s.title}${P[s.place] ? ' @ ' + P[s.place].name : s.addr ? ' @ ' + s.addr : ''}${s.note ? ' (' + s.note.slice(0, 120) + ')' : ''}`;
+    const all = [...(d.stops || []), ...(E.stops[d.date] || [])];
+    const planned = all.filter(s => s.status !== 'claude' && !s.ai).map(fmt), ideas = all.filter(s => s.status === 'claude' || s.ai).map(s => s.title);
+    lines.push(`${d.date} ${E.dayTitles[d.date]?.t || d.title || ''}: ${planned.join('; ') || 'nothing planned'}${ideas.length ? ' [already suggested: ' + ideas.join('; ') + ']' : ''}`);
   }
-  const res = (doc.reservations || []).map(r => `${r.title}${r.when ? ' (' + r.when + ')' : r.checkin ? ' (' + r.checkin + ' to ' + r.checkout + ')' : ''}`);
+  const res = [...(doc.reservations || []), ...E.reservations].map(r => `${r.title}${r.when ? ' (' + r.when + ')' : r.checkin ? ' (' + r.checkin + ' to ' + r.checkout + ')' : ''}${r.address ? ' at ' + r.address : ''}`);
   if (res.length) lines.push('Bookings: ' + res.join('; '));
-  const wish = (extra.places || []).map(p => p.name); if (wish.length) lines.push('Saved places to visit: ' + wish.join('; '));
-  return lines.join('\n').slice(0, 12000);
+  const wish = E.places.map(p => p.name); if (wish.length) lines.push('Saved places to visit: ' + wish.join('; '));
+  if (E.notes.text) lines.push('Trip notes: ' + E.notes.text.slice(0, 1500));
+  return lines.join('\n').slice(0, 16000);
 }
 async function assist(env, tripId, me, b) {
   if (!env.GEMINI_API_KEY) return err(503, "The trip assistant isn't set up yet");
@@ -287,8 +309,7 @@ async function assist(env, tripId, me, b) {
     .filter(m => m.parts[0].text);
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return err(400, 'Ask a question');
   const t = await env.DB.prepare('SELECT data FROM tb_trips WHERE trip_id = ?').bind(tripId).first();
-  const latest = await env.DB.prepare('SELECT data FROM tb_states WHERE trip_id = ? ORDER BY updated DESC LIMIT 1').bind(tripId).first();
-  let extra = {}; try { extra = latest ? JSON.parse(latest.data) : {}; } catch {}
+  const extra = await mergedState(env, tripId);
   const system = `You help ${me.name || 'a traveller'} and their tripmates plan and enjoy one trip. Be concise and practical: short paragraphs or a few bullet lines, no headings, no emoji. ` +
     `Ground answers in the trip below; say so when something is not in it rather than guessing times, prices or opening hours. ` +
     `When you suggest specific places to visit or eat, also list each in "places" with its name, the town or neighbourhood it is in, and one short reason. ` +
@@ -325,4 +346,90 @@ async function photoSearch(url) {
     .map(p => ({ title: p.title, src: p.thumbnail?.source?.replace(/\?.*$/, '') || null, desc: p.description || '', lat: p.coordinates?.[0]?.lat ?? null, lng: p.coordinates?.[0]?.lon ?? null }));
   const res = new Response(JSON.stringify({ pages }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=2592000' } });
   await cache.put(key, res.clone()); return res;
+}
+
+/* ---------- Reading booking confirmations ---------- */
+const MAX_EXTRACT = 15 * 1024 * 1024;
+const bytesToBin = u8 => { let out = ''; for (let i = 0; i < u8.length; i += 0x8000) out += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return out; };
+const binToBytes = bin => { const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i) & 255; return u8; };
+const toB64 = u8 => btoa(bytesToBin(u8));
+const decodeText = (u8, charset) => { try { return new TextDecoder(charset || 'utf-8').decode(u8); } catch { return new TextDecoder().decode(u8); } };
+const qp = bin => bin.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+const headerWords = v => v.replace(/=\?([^?]+)\?([BQ])\?([^?]*)\?=/gi, (_, cs, enc, txt) => decodeText(binToBytes(enc.toUpperCase() === 'B' ? atob(txt) : qp(txt.replace(/_/g, ' '))), cs));
+const htmlText = h => h.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&[a-z]+;/g, ' ')
+  .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+
+/* A small MIME reader for saved emails: headers, the readable text, and PDF or image attachments. */
+function parseEmail(bin) {
+  const out = { headers: {}, text: [], html: [], files: [] };
+  const walk = (part, depth) => {
+    if (depth > 6) return;
+    const cut = part.search(/\r?\n\r?\n/); const head = cut < 0 ? part : part.slice(0, cut), body = cut < 0 ? '' : part.slice(cut).replace(/^\r?\n\r?\n/, '');
+    const H = {}; head.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/).forEach(l => { const i = l.indexOf(':'); if (i > 0) H[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); });
+    if (depth === 0) out.headers = H;
+    const ct = (H['content-type'] || 'text/plain').toLowerCase(), cte = (H['content-transfer-encoding'] || '').toLowerCase();
+    const boundary = /boundary="?([^";]+)"?/i.exec(H['content-type'] || '')?.[1];
+    if (ct.startsWith('multipart/') && boundary) {
+      body.split('--' + boundary).slice(1).forEach(p => { if (!p.startsWith('--')) walk(p.replace(/^\r?\n/, ''), depth + 1); });
+      return;
+    }
+    if (ct.startsWith('message/rfc822')) return walk(body, depth + 1);
+    const raw = cte === 'base64' ? (() => { try { return atob(body.replace(/\s+/g, '')); } catch { return ''; } })() : cte === 'quoted-printable' ? qp(body) : body;
+    const charset = /charset="?([^";]+)"?/i.exec(H['content-type'] || '')?.[1];
+    if (ct.startsWith('text/plain') && !/attachment/i.test(H['content-disposition'] || '')) out.text.push(decodeText(binToBytes(raw), charset));
+    else if (ct.startsWith('text/html')) out.html.push(decodeText(binToBytes(raw), charset));
+    else if (/application\/pdf|image\/(png|jpe?g|webp|heic)/.test(ct) || /\.pdf"?$/i.test(H['content-disposition'] || '')) out.files.push({ mime: ct.startsWith('image/') ? ct.split(';')[0] : 'application/pdf', data: binToBytes(raw) });
+  };
+  walk(bin, 0);
+  return out;
+}
+
+async function extract(env, tripId, req, url) {
+  if (!env.GEMINI_API_KEY) return err(503, "Reading confirmations isn't set up yet");
+  const name = (url.searchParams.get('name') || 'file').slice(0, 200);
+  const buf = new Uint8Array(await req.arrayBuffer());
+  if (!buf.length) return err(400, 'The file is empty');
+  if (buf.length > MAX_EXTRACT) return err(413, 'That file is over 15 MB');
+  const type = (req.headers.get('Content-Type') || '').toLowerCase();
+  const isPdf = type.includes('pdf') || /\.pdf$/i.test(name) || bytesToBin(buf.subarray(0, 5)) === '%PDF-';
+  const isImg = /^image\/(png|jpe?g|webp|heic|heif)/.test(type);
+  const parts = [];
+  if (isPdf) parts.push({ inline_data: { mime_type: 'application/pdf', data: toB64(buf) } });
+  else if (isImg) parts.push({ inline_data: { mime_type: type.split(';')[0], data: toB64(buf) } });
+  else {
+    const mail = parseEmail(bytesToBin(buf)), h = mail.headers;
+    const text = (mail.text.join('\n').trim() || htmlText(mail.html.join('\n'))).slice(0, 60000);
+    parts.push({ text: `Email\nFrom: ${headerWords(h.from || '')}\nDate: ${h.date || ''}\nSubject: ${headerWords(h.subject || '')}\n\n${text || '(no text)'}` });
+    let size = 0; for (const f of mail.files) { size += f.data.length; if (size > MAX_EXTRACT) break; parts.push({ inline_data: { mime_type: f.mime, data: toB64(f.data) } }); }
+    if (!text && !mail.files.length) return err(400, 'That doesn’t look like a PDF or a saved email');
+  }
+  const t = await env.DB.prepare('SELECT start_date, end_date FROM tb_trips WHERE trip_id = ?').bind(tripId).first();
+  const prompt = `Read this travel confirmation and return every booking in it, for a trip from ${t.start_date} to ${t.end_date} (use these dates to work out years). ` +
+    `One booking per reservation: a flight booking with several legs is one booking with a segment for each leg. ` +
+    `kind is one of flight, lodging, car (rental car), transfer (shuttle, taxi, train, ferry, bus), activity (tours, tickets, safaris, events), food (restaurants), other. ` +
+    `title is short, like "Harfield Guest Villa", "United · SFO → CPT", "Hertz rental car", "La Colombe". date and time are the start (check-in, departure, pick-up, reservation time); endDate and endTime the end (check-out, arrival, drop-off). ` +
+    `Dates as YYYY-MM-DD, times as 24-hour HH:MM in local time. For each flight segment give title like "UA1011 · IAD → CPT", its date and departure time, and a note with the arrival time and seats. ` +
+    `details: a few short lines with what matters on the day (room type, inclusions, seats, baggage, pick-up instructions). provider: who it was booked with. cancel: the cancellation policy in one line. ` +
+    `amount: the total price as a number; currency: its ISO code; paid: true if it has already been charged. Fill every field the document supports (use an empty string or empty list when it says nothing); flights always need their segments. ` +
+    `Never include payment card numbers, PINs, passwords, loyalty or frequent flyer numbers, or passport numbers.`;
+  parts.unshift({ text: prompt });
+  const str = { type: 'STRING' };
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${ASSIST_MODEL}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, maxOutputTokens: 8000, responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', required: ['bookings'], properties: { bookings: { type: 'ARRAY', items: { type: 'OBJECT', required: ['kind', 'title', 'conf', 'date', 'time', 'endDate', 'endTime', 'address', 'provider', 'details', 'segments'], properties: {
+        kind: { type: 'STRING', enum: ['flight', 'lodging', 'car', 'transfer', 'activity', 'food', 'other'] }, title: str, conf: str, date: str, time: str, endDate: str, endTime: str,
+        address: str, phone: str, provider: str, details: str, cancel: str, amount: { type: 'NUMBER' }, currency: str, paid: { type: 'BOOLEAN' },
+        segments: { type: 'ARRAY', items: { type: 'OBJECT', required: ['title', 'date', 'time', 'note'], properties: { title: str, date: str, time: str, note: str } } } } } } } } } })
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) { console.error('extract', r.status, JSON.stringify(out).slice(0, 300)); return err(502, 'Couldn’t read that file right now; try again'); }
+  let parsed = {}; try { parsed = JSON.parse(out.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '{}'); } catch {}
+  const clean = v => typeof v === 'string' ? v.trim().slice(0, 600) : v;
+  const okDate = v => /\d{4}-\d{2}-\d{2}/.exec(v || '')?.[0] || '', okTime = v => { const m = /(\d{1,2}):(\d{2})/.exec(v || ''); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
+  const bookings = (parsed.bookings || []).slice(0, 12).map(b => ({ ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, clean(v)])),
+    date: okDate(b.date), endDate: okDate(b.endDate), time: okTime(b.time), endTime: okTime(b.endTime), amount: typeof b.amount === 'number' && b.amount > 0 ? b.amount : null,
+    segments: (b.segments || []).slice(0, 8).map(g => ({ title: clean(g.title) || '', date: okDate(g.date), time: okTime(g.time), note: clean(g.note) || '' })) }));
+  return json({ bookings });
 }
