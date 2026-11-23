@@ -12,7 +12,8 @@ const NO_PHOTO = new Set(['flight', 'transfer', 'car', 'note', 'info']);
 const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const now = () => Date.now();
 const md = iso => `${+iso.slice(5, 7)}/${+iso.slice(8, 10)}`;
-const dayName = iso => `${dFmt(iso, { weekday: 'short' })} ${md(iso)}`;
+const dayName = iso => dFmt(iso, { weekday: 'short', month: 'short', day: 'numeric' });
+const dayLong = iso => dFmt(iso, { weekday: 'long', month: 'long', day: 'numeric' });
 const fmtShort = iso => dFmt(iso, { weekday: 'short', month: 'short', day: 'numeric' });
 const ago = t => { if (!t) return ''; const m = Math.round((now() - t) / 6e4); if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 24) return `${h} h ago`; return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const copy = t => navigator.clipboard?.writeText(t).then(() => toast('Copied ' + t), () => toast(t));
@@ -94,7 +95,7 @@ function legHTML(s, nxt) {
 }
 
 /* ---------- photos ---------- */
-const photoName = s => { const p = TRIP.places[s.place]; return (p && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
+const photoName = s => { const p = TRIP.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
 const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
 const tagFrom = desc => { if (!desc) return ''; const t = desc.split(/ (in|near|on|at|of) /)[0]; return t.length > 34 ? '' : cap(t); };
 function photoSlot(name, near, cls = 'thumb') {
@@ -153,12 +154,15 @@ let showIdeas = store.get('ideas', true), mapDay = -1, selKey = null, chipDay = 
 const closedSecs = new Set(store.get('closedSecs', []));
 
 const app = $('#app');
-app.innerHTML = `<div class="trip-layout"><main class="main" id="main"></main><aside class="mapcol" id="mapcol"></aside></div>
+const TAB_IC = { overview: 'grid', itinerary: 'calendar', explore: 'compass', budget: 'wallet', menu: 'more' }, TAB_L = { budget: 'Budget', menu: 'More' };
+app.innerHTML = `<div class="ambient" id="ambient" aria-hidden="true"></div><div class="trip-layout"><main class="main" id="main"></main><aside class="mapcol" id="mapcol"></aside></div>
   <div class="fabs no-print">
     <button class="fab ai" data-fab="ai" aria-label="Ask the trip assistant">${ic('sparkle')}</button>
     <button class="fab map-fab" data-fab="map" aria-label="Open the map">${ic('map')}</button>
     ${CAN_EDIT ? `<button class="fab edit-only" data-fab="add" aria-label="Add to the trip">${ic('plus')}</button>` : ''}
-  </div>`;
+  </div>
+  <nav class="tabbar glass no-print" id="tabbar" aria-label="Trip">${TABS.map(([id, l]) => `<button class="tab" data-tab="${id}">${ic(TAB_IC[id])}<span>${esc(TAB_L[id] || l)}</span></button>`).join('')}</nav>`;
+$('#tabbar').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
 const main = $('#main');
 const scroller = () => desktop() ? main : document.scrollingElement;
 
@@ -168,7 +172,7 @@ function topbar(stuck, title = TRIP.title, back = 'home') {
   const l = back === 'home' ? `<button class="icon-btn" data-go-home aria-label="All trips">${ic('chev-l')}</button>` : `<button class="icon-btn" data-view="menu" aria-label="Back">${ic('chev-l')}</button>`;
   return `<div class="topbar${stuck ? ' stuck' : ''}" id="topbar"><div class="compact"><span class="l">${l}</span><span class="mid">${esc(title)}</span>
     <span class="r"><button class="icon-btn" data-view="people" aria-label="Share">${ic('share')}</button><button class="icon-btn" data-tripmenu aria-label="Trip options">${ic('dots')}</button></span></div>
-    ${SUB[view] ? '' : `<nav class="tabs" aria-label="Trip">${TABS.map(([id, l]) => `<button class="tab" data-view="${id}" ${view === id ? 'aria-current="page"' : ''} ${id === 'menu' ? 'aria-label="More"' : ''}>${id === 'menu' ? ic('list') : esc(l)}</button>`).join('')}</nav>`}</div>`;
+  </div>`;
 }
 function coverHTML() {
   const c = TRIP.cover;
@@ -184,9 +188,11 @@ function coverHTML() {
 function render() {
   const body = { overview: vOverview, itinerary: vItinerary, explore: vExplore, budget: vBudget, menu: vMenu, people: vPeople, files: vFiles, activity: vActivity }[view] || vOverview;
   const html = body();
-  main.innerHTML = (view === 'overview' ? coverHTML() + `<div style="height:14px;background:var(--ground)"></div>` + topbar(false) : topbar(true, SUB[view] || TRIP.title, SUB[view] ? 'menu' : 'home')) + html;
+  main.innerHTML = (view === 'overview' ? coverHTML() + topbar(false) : topbar(true, SUB[view] || TRIP.title, SUB[view] ? 'menu' : 'home')) + html;
   if (view === 'overview') { const tc = $('#titleCard'), tb = $('#topbar'); new IntersectionObserver(([en]) => tb.classList.toggle('stuck', !en.isIntersecting && en.boundingClientRect.top < 0), { threshold: 0 }).observe(tc); }
   const dc = $('#dayChips'); if (dc) dc.style.top = $('#topbar').offsetHeight + 'px';
+  $$('#tabbar .tab').forEach(b => b.toggleAttribute('aria-current', b.dataset.tab === (SUB[view] ? 'menu' : view)));
+  const amb = $('#ambient'), cu = TRIP.cover?.url || ''; if (amb.dataset.u !== cu) { amb.dataset.u = cu; amb.innerHTML = cu ? `<img src="${esc(bigger(cu, 500))}" alt="">` : ''; }
   hydratePhotos(main); afterRender.forEach(f => f()); afterRender.length = 0;
   placeMap();
 }
@@ -212,8 +218,7 @@ function vOverview() {
   const icons = [['flight', 'plane', 'Flight'], ['lodging', 'bed', 'Lodging'], ['car', 'car', 'Rental car'], ['transfer', 'bus', 'Transfer'], ['files', 'clip', 'Attachment'], ['food', 'food', 'Restaurant'], ['other', 'more', 'Other']];
   const count = k => k === 'files' ? files : k === 'other' ? all.filter(r => r.kind === 'other' || r.kind === 'activity').length : all.filter(r => r.kind === k).length;
   const kinds = Object.keys(RES_KINDS).filter(k => all.some(r => r.kind === k));
-  return `<section class="band"><h2 class="h-m" style="margin-bottom:14px">Reservations and attachments</h2>
-      <div class="res-icons">${icons.map(([k, i, l]) => { const n = count(k); return `<button class="res-icon" data-resicon="${k}">${n ? `<b class="num">${n}</b>` : ''}${ic(i)}${l}</button>`; }).join('')}</div></section>
+  return `<section class="band"><div class="res-icons card">${icons.map(([k, i, l]) => { const n = count(k); return `<button class="res-icon" data-resicon="${k}">${n ? `<b class="num">${n}</b>` : ''}${ic(i)}${l}</button>`; }).join('')}</div></section>
     ${section('notes', 'Notes', `<textarea class="field" id="notes" placeholder="Write or paste anything here: how to get around, tips, ideas" ${CAN_EDIT ? '' : 'disabled'} style="min-height:96px">${esc(E.notes.text)}</textarea>
       <p class="t-foot muted" id="notesBy" style="margin:8px 4px 0">${E.notes.by ? `Last edited by ${esc(E.notes.by)} · ${ago(E.notes.at)}` : 'Shared with everyone on the trip.'}</p>`)}
     ${section('places', 'Places to visit', placesHTML())}
@@ -235,7 +240,7 @@ function dayHTML(di) {
   let tm = 0, tk = 0; list.forEach((s, i) => { const nx = list.slice(i + 1).find(x => x.status !== 'claude'); if (s.status === 'claude' || !nx) return; const L = legOf(s, nx); if (L && !L.fly) { tm += L.m; tk += L.km; } });
   const items = list.map((s, i) => { const nx = list.slice(i + 1).find(x => showIdeas || x.status !== 'claude'); return stopHTML(d, di, s) + (nx ? legHTML(s, nx) : ''); }).join('');
   return `<section class="day" id="day-${di}" data-d="${di}">
-    <div class="day-head"><h2 class="h-xl">${dayName(d.date)}</h2>
+    <div class="day-head"><h2 class="h-xl"><span class="dd" style="background:${d.color}"></span>${dayLong(d.date)}</h2>
       <input class="subhead" data-subhead="${di}" value="${esc(dayTitle(d))}" placeholder="Add subheading" aria-label="Subheading for ${fmtShort(d.date)}" ${CAN_EDIT ? '' : 'disabled'}>
       <button class="icon-btn" data-daymenu="${di}" aria-label="Day options">${ic('dots')}</button></div>
     <div class="day-tools">${CAN_EDIT ? `<button class="optimize edit-only" data-optimize="${di}">${ic('route')}Optimize route</button>` : ''}${tm ? `<span class="day-total">${CAN_EDIT ? '· ' : ''}${dur(tm)}, ${dist(tk)}</span>` : ''}</div>
