@@ -316,7 +316,6 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
     <div class="map-tools no-print">
       <select id="mapDay" aria-label="Show day on map"></select>
       <button class="btn" id="fitWorld">🌍 World</button>
-      <button class="btn" id="saveTiles">⬇ Save offline</button>
       <button class="btn primary map-close" id="mapClose">☰ Back to list</button>
     </div>
   </aside>
@@ -652,18 +651,22 @@ document.addEventListener('click', e => { if (e.target.closest('[data-sheet]')) 
 /* ======================================================================
    Map
    ====================================================================== */
+/* Map tiles: OpenStreetMap. Its tile policy needs a Referer (the site sends its origin: Referrer-Policy
+   strict-origin-when-cross-origin) and forbids bulk downloading, so only tiles people actually view are kept for offline use. */
+const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const tileUrl = (z, x, y) => TILE_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 let map = null, mapLayer = null, markers = {}, focusDayIdx = -1, fittedOnce = false;
 function initMap() {
   if (typeof L === 'undefined') { $('#map').innerHTML = '<div style="padding:24px" class="muted">Map unavailable offline until it has been loaded once online.</div>'; return; }
   map = L.map('map', { zoomControl: true, worldCopyJump: true });
   const Cached = L.TileLayer.extend({ createTile(coords, done) {
     const img = document.createElement('img'); img.alt = ''; const url = this.getTileUrl(coords);
-    (async () => { try { const c = await caches.open('sa-tiles'); let r = await c.match(url);
-        if (!r) { r = await fetch(url); if (r.ok) c.put(url, r.clone()); }
+    (async () => { try { const c = await caches.open('tb-tiles'); let r = await c.match(url);
+        if (!r) { r = await fetch(url, { referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok) c.put(url, r.clone()); }
         img.src = URL.createObjectURL(await r.blob()); img.onload = () => { URL.revokeObjectURL(img.src); done(null, img); }; }
       catch { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; } })();
     return img; } });
-  new Cached('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  new Cached(TILE_URL, { maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
   mapLayer = L.layerGroup().addTo(map);
   $('#mapDay').innerHTML = `<option value="-1">All days</option>` + TRIP.days.map((d, i) => `<option value="${i}">Day ${i + 1} · ${shortDate(d.date)}</option>`).join('') + `<option value="saved">⭐ Places to visit</option>`;
   $('#mapDay').onchange = e => { const v = e.target.value; if (v === 'saved') return fitSaved(); focusDay(+v); };
@@ -714,26 +717,7 @@ function selectStop(di, key, pan = true) {
 function setMap(on) { $('#app').classList.toggle('show-map', on); setTimeout(() => { if (!map) return; map.invalidateSize(); if (on && !fittedOnce) { fittedOnce = true; focusDayIdx >= 0 ? focusDay(focusDayIdx) : fitSA(); } }, 280); }
 $('#fab').onclick = () => setMap(true); $('#mapClose').onclick = () => setMap(false);
 
-$('#saveTiles').onclick = async () => {
-  if (!('caches' in window)) return toast('Offline storage not supported');
-  const lon2x = (lng, z) => Math.floor((lng + 180) / 360 * 2 ** z);
-  const lat2y = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
-  const urls = new Set();
-  const pl = [...Object.values(TRIP.places).filter(p => !p.world), ...E.places, ...Object.values(E.stops).flat()].filter(p => p.lat != null); if (!pl.length) return toast('Add some places first');
-  const W = Math.min(...pl.map(p => p.lng)) - 1, Ea = Math.max(...pl.map(p => p.lng)) + 1, N = Math.max(...pl.map(p => p.lat)) + 1, S = Math.min(...pl.map(p => p.lat)) - 1;
-  for (let z = 5; z <= 7; z++) for (let x = lon2x(W, z); x <= lon2x(Ea, z); x++) for (let y = lat2y(N, z); y <= lat2y(S, z); y++) urls.add(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`);
-  [...Object.values(TRIP.places).filter(p => !p.world), ...E.places, ...Object.values(E.stops).flat()].forEach(p => {
-    if (p.lat == null) return;
-    for (let z = 9; z <= 14; z++) { const cx = lon2x(p.lng, z), cy = lat2y(p.lat, z), r = z >= 13 ? 1 : 0;
-      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) urls.add(`https://tile.openstreetmap.org/${z}/${cx + dx}/${cy + dy}.png`); }
-  });
-  const c = await caches.open('sa-tiles'), list = [...urls], btn = $('#saveTiles'); let done = 0; btn.disabled = true;
-  for (let i = 0; i < list.length; i += 4) {
-    await Promise.all(list.slice(i, i + 4).map(async u => { try { if (!(await c.match(u))) await c.put(u, await fetch(u, { mode: 'no-cors' })); } catch {} done++; }));
-    btn.textContent = `⬇ ${Math.round(done / list.length * 100)}%`;
-  }
-  btn.textContent = '✓ Saved offline'; btn.disabled = false; toast(`Saved ${list.length} map tiles for offline use`);
-};
+/* No bulk tile download: OpenStreetMap's tile policy forbids it. Viewed tiles are cached by the Cached layer above. */
 
 /* ======================================================================
    Place search (trip places + saved places + OpenStreetMap)
@@ -934,7 +918,7 @@ function renderOverview() {
       <div class="card"><h3>Open to-dos</h3><div class="small">${open.length ? open.slice(0, 6).map(t => '☐ ' + esc(t)).join('<br>') + (open.length > 6 ? `<br><a href="#" data-go="notes">+${open.length - 6} more</a>` : '') : '✓ All done'}</div></div>
       <div class="card"><h3>Good to know</h3><div class="small">${TRIP.diet ? '🥗 ' + esc(TRIP.diet) + '<br>' : ''}${(TRIP.tips || []).map(esc).join('<br>')}${TRIP.tips?.length ? '<br>' : ''}💱 Rate ${TRIP.defaultRate} ZAR/USD</div></div>
     </div>
-    <div class="card small muted no-print">📶 <b>Offline:</b> ${NATIVE ? 'the trip is stored in the app.' : 'this page saves itself after the first visit. On iPhone, Share → <i>Add to Home Screen</i> gives you an app icon.'} Before you fly, open the map and tap <b>Save offline</b>. Places, expenses and notes you add are saved on this device; use <a href="#" data-go="notes">Sync</a> to share them between your phones.</div>`;
+    <div class="card small muted no-print">📶 <b>Offline:</b> ${NATIVE ? 'the trip is stored in the app.' : 'this page saves itself after the first visit. On iPhone, Share → <i>Add to Home Screen</i> gives you an app icon.'} Before you fly, browse the map around each stop — areas you view are saved for offline use. Places, expenses and notes you add are saved on this device; use <a href="#" data-go="notes">Sync</a> to share them between your phones.</div>`;
 }
 function renderOverviewSoft() { renderOverview(); }
 $('#p-overview').addEventListener('click', e => {

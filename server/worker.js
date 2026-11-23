@@ -22,7 +22,7 @@ async function serveStatic(req, env, url) {
   return new Response(req.method === 'HEAD' ? null : body, { headers: {
     'Content-Type': TYPES[ext] || 'application/octet-stream',
     'Cache-Control': fresh ? 'no-cache' : 'public, max-age=300',
-    'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Origin': '*'
   } });
 }
