@@ -33,7 +33,7 @@ async function appearanceSheet() {
   if (!a) return; try { localStorage.setItem('tb:theme', a); } catch {} applyTheme(a);
 }
 document.addEventListener('DOMContentLoaded', () => applyTheme(themePref()));
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
+function toast(m) { if (showWaitlist.on) return; const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
 
 /* People: a stable colour per person, initials, display name. */
 const PEOPLE_HUES = ['#3a6fd8', '#1f9d6b', '#c7851a', '#0e8fa3', '#b3418c', '#6b7f22', '#8d6a45', '#5a6b7d'];
@@ -126,12 +126,13 @@ async function apiFetch(path, opt = {}) {
   const r = await fetch(API + path, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: authHeader(), ...(opt.headers || {}) } });
   if (r.status === 401 && session()) { signOut(); throw new Error('Please sign in again'); }
   const body = await r.json().catch(() => ({}));
+  if (r.status === 403 && body.waitlist) { showWaitlist(body.status); throw new Error(body.error); }
   if (!r.ok) throw new Error(body.error || "Couldn't reach TripBook. Check your connection and try again.");
   return body;
 }
 /* On foodscape.blog, /travel/ is the sign-in page shared with FlightView (same account, same stored session). */
 const HOSTED = !NATIVE && API !== '' && /^\/travel\//.test(BASE);
-function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); location.replace(HOSTED ? '/travel/' : BASE); }
+function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); LS.del('tb:c:me'); location.replace(HOSTED ? '/travel/' : BASE); }
 const go = (q = '') => location.assign(BASE + q);
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
@@ -162,6 +163,7 @@ function showSignIn() {
 
 /* ---------- Trips home ---------- */
 async function showHome() {
+  if (showWaitlist.on) return;
   const home = $('#home'); home.hidden = false;
   const me = session();
   let trips = LSJ.get('tb:c:trips', null), offline = false;
@@ -174,6 +176,7 @@ async function showHome() {
       <span class="avs">${(t.members || []).slice(0, 4).map(m => avatar(m)).join('')}</span></div></button>`;
   };
   const draw = () => {
+    if (showWaitlist.on) return;
     const today = new Date().toISOString().slice(0, 10);
     const up = (trips || []).filter(t => t.end >= today).sort((a, b) => a.start.localeCompare(b.start)), past = (trips || []).filter(t => t.end < today);
     home.innerHTML = `<main class="home">
@@ -187,6 +190,7 @@ async function showHome() {
       <button class="btn black new-fab" data-h="new" style="min-height:56px;border-radius:28px;padding:0 24px;box-shadow:var(--shadow-up)">${ic('plus')}Plan new trip</button>`;
   };
   if (trips) draw();
+  loadAccount().then(() => { const b = $('#meBtn'); if (b && WAITING) { b.classList.add('has-badge'); b.dataset.badge = WAITING; } });
   try { trips = (await apiFetch('/api/trips')).trips; LSJ.set('tb:c:trips', trips); } catch (e) { if (!trips) trips = []; offline = !navigator.onLine; if (navigator.onLine) toast(e.message); }
   draw();
   home.onclick = async e => {
@@ -195,11 +199,13 @@ async function showHome() {
     if (e.target.closest('[data-h="new"]')) return newTripSheet();
     if (e.target.closest('#meBtn')) {
       const a = await actionSheet(me.name || me.email, [
+        ...(ME_ACCOUNT?.admin ? [{ label: 'Members', icon: 'people', value: 'members', sub: WAITING ? `${WAITING} waiting for approval` : 'Who can use TripBook and FlightView' }] : []),
         { label: 'Join a trip with a link', icon: 'people', value: 'join' },
         { label: 'Appearance', icon: 'layers', value: 'theme' },
         { label: 'Sign out', icon: 'signout', value: 'out' },
         { label: 'Delete account', icon: 'trash', value: 'del', danger: true, sub: 'Removes you and trips only you are on' }]);
       if (a === 'out') signOut();
+      if (a === 'members') membersSheet();
       if (a === 'theme') appearanceSheet();
       if (a === 'join') { const v = prompt('Paste the invite link'); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }
       if (a === 'del') {
@@ -209,6 +215,67 @@ async function showHome() {
       }
     }
   };
+}
+/* ---------- the waitlist ---------- */
+/* New accounts wait until an admin approves them (server/auth.js). Until then this is all they see. */
+let ME_ACCOUNT = LSJ.get('tb:c:me', null), WAITING = 0;
+async function loadAccount() {
+  try { ME_ACCOUNT = (await apiFetch('/api/me')).user; LSJ.set('tb:c:me', ME_ACCOUNT); } catch { return; }
+  if (ME_ACCOUNT?.admin) { try { WAITING = (await apiFetch('/api/admin/members')).members.filter(m => m.status === 'waiting').length; } catch {} }
+}
+function showWaitlist(status) {
+  if (showWaitlist.on) return; showWaitlist.on = true;
+  ['#home', '#app', '#signin'].forEach(s => { const el = $(s); if (el) el.hidden = true; });
+  const el = $('#home'); el.hidden = false;
+  const me = session() || {}, denied = status === 'denied';
+  el.innerHTML = `<main class="home waitlist"><div class="wl-card">
+      <img src="icon.svg" alt="" class="wl-logo">
+      <h1 class="h-l">${denied ? 'No access yet' : 'You’re on the waitlist'}</h1>
+      <p>${denied ? 'This account hasn’t been given access to TripBook and FlightView.' : 'Thanks for signing up. TripBook and FlightView are invite-only for now: you’ll get in as soon as your account is approved.'}</p>
+      <p class="muted">Signed in as ${esc(me.email || me.name || 'you')}</p>
+      <button class="btn black wide" data-wl="check">Check again</button>
+      <button class="btn wide" data-wl="out">Sign out</button>
+      <button class="link" data-wl="del">Delete my account</button></div></main>`;
+  el.onclick = async e => {
+    const a = e.target.closest('[data-wl]')?.dataset.wl;
+    if (a === 'check') return location.reload();
+    if (a === 'out') return signOut();
+    if (a === 'del' && confirm('Delete your account?')) { try { await fetch(API + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {} signOut(); }
+  };
+  // Approved while the app was open in the background: let them in when they come back.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    try { const r = await fetch(API + '/api/me', { headers: { Authorization: authHeader() } }); if ((await r.json()).user?.status === 'active') location.reload(); } catch {}
+  });
+}
+/* Admins: who can use the apps. Approve the waiting, decline, or take access away. */
+async function membersSheet() {
+  let list = [];
+  const when = ms => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const row = m => `<div class="mem-row"><span class="av-s">${esc((m.name || m.email || '?').trim()[0].toUpperCase())}</span>
+      <span class="mem-who"><b>${esc(m.name || m.email)}</b><small>${esc(m.email)} · joined ${when(m.created)}</small></span>
+      <span class="mem-acts">${m.admin ? '<span class="pill-s">Admin</span>'
+        : m.status === 'waiting' ? `<button class="btn sm black" data-mem="${m.id}" data-to="active">Approve</button><button class="btn sm" data-mem="${m.id}" data-to="denied">Decline</button>`
+        : m.status === 'active' ? `<button class="btn sm" data-mem="${m.id}" data-to="denied">Remove</button>`
+        : `<button class="btn sm black" data-mem="${m.id}" data-to="active">Approve</button>`}</span></div>`;
+  const section = (title, ms, empty) => `<h3 class="mem-h">${title}${ms.length ? ` <span class="muted">${ms.length}</span>` : ''}</h3>${ms.length ? ms.map(row).join('') : `<p class="muted mem-empty">${empty}</p>`}`;
+  const html = () => section('Waiting for approval', list.filter(m => m.status === 'waiting'), 'Nobody is waiting.')
+    + section('Members', list.filter(m => m.status === 'active'), 'No members yet.')
+    + (list.some(m => m.status === 'denied') ? section('Declined', list.filter(m => m.status === 'denied'), '') : '');
+  openSheet({ title: 'Members', body: '<div id="memList"><p class="muted">Loading…</p></div>', mount: async api => {
+    const box = api.el.querySelector('#memList');
+    const load = async () => { try { list = (await apiFetch('/api/admin/members')).members; box.innerHTML = html(); WAITING = list.filter(m => m.status === 'waiting').length; } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; } };
+    box.addEventListener('click', async e => {
+      const b = e.target.closest('[data-mem]'); if (!b) return;
+      const m = list.find(x => String(x.id) === b.dataset.mem), to = b.dataset.to;
+      if (to === 'denied' && m.status === 'active' && !confirm(`Remove ${m.name || m.email}'s access? Their trips and flights stay, but they can't open the apps until you approve them again.`)) return;
+      b.disabled = true;
+      try { await apiFetch(`/api/admin/members/${m.id}`, { method: 'POST', body: JSON.stringify({ status: to }) }); toast(to === 'active' ? `${m.name || m.email} can use TripBook and FlightView` : to === 'denied' ? 'Access removed' : 'Moved back to the waitlist'); }
+      catch (err) { toast(err.message); }
+      await load();
+    });
+    await load();
+  } });
 }
 function newTripSheet() {
   const d0 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), d1 = new Date(Date.now() + 34 * 864e5).toISOString().slice(0, 10);

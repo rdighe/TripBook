@@ -22,9 +22,13 @@ CREATE TABLE IF NOT EXISTS users (
   auth_sub TEXT NOT NULL UNIQUE,          -- "google:<sub>" or "apple:<sub>"
   email TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
-  created INTEGER NOT NULL
+  created INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',  -- 'waiting' (new sign-ups, until approved) | 'active' | 'denied'
+  decided INTEGER                         -- when an admin last approved or declined
 );
 CREATE INDEX IF NOT EXISTS users_email ON users (email);
+-- Databases created before the waitlist: ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+--                                        ALTER TABLE users ADD COLUMN decided INTEGER;
 
 -- Trips: `data` is the trip document (days, places, reservations, budget, ...).
 CREATE TABLE IF NOT EXISTS tb_trips (

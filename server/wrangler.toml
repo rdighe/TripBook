@@ -19,6 +19,10 @@ binding = "FLIGHTVIEW"
 service = "flightview"
 
 [vars]
+# The waitlist (auth.js): new sign-ups wait until an admin approves them in TripBook (Members, on the trips screen).
+# Admins are these account ids (users.user_id); WAITLIST = "off" would let everyone straight in.
+ADMIN_USER_IDS = "1"
+WAITLIST = "on"
 APP_SCHEMES = "tripbook,flightview"
 # Other sites that host the web app or share its accounts (FlightView): CORS for the API, and where Google sign-in may return to.
 ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog,https://flightview.rohandighe1.workers.dev"

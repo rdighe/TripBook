@@ -23,7 +23,7 @@
 //   POST   /api/trips/:id/assist {messages}-> {answer, places}  trip assistant (Gemini), any tripmate
 //   POST   /api/trips/:id/extract?name= (raw PDF, .eml or image) -> {bookings}   read a confirmation, editors and owners
 import { mapkitConfigured, mapkitToken } from './mapkit.js';
-import { authenticate } from './auth.js';
+import { authenticate, isAdmin } from './auth.js';
 
 const MAX_STATE = 1024 * 1024;
 const MAX_FILE = 20 * 1024 * 1024;
@@ -86,9 +86,12 @@ export async function handleApi(req, env, url) {
   const body = async () => { try { return await req.json(); } catch { return {}; } };
 
   if (path[0] === 'me') {
-    if (M === 'GET') return json({ user: { id: me.userId, email: me.email, name: me.name } });
+    if (M === 'GET') return json({ user: { id: me.userId, email: me.email, name: me.name, status: me.status, admin: me.admin } });
     if (M === 'DELETE') { await deleteAccount(env, me.userId); return json({ ok: true }); }
   }
+  // Waiting or declined: nothing else until an admin approves the account (auth.js, the waitlist).
+  if (me.status !== 'active') return waitlisted(me);
+  if (path[0] === 'admin' && path[1] === 'members') return adminMembers(env, me, M, path[2], await body());
 
   if (path[0] === 'invites' && path[1]) {
     const inv = await env.DB.prepare(`SELECT i.*, t.title, t.start_date, t.end_date, u.name AS by_name FROM tb_invites i JOIN tb_trips t ON t.trip_id = i.trip_id
@@ -466,4 +469,24 @@ async function flightviewFlights(env, req, tripId) {
       terminal: f.dep_terminal || '', aircraft: f.aircraft?.name || '' };
   }).filter(f => f.date >= from && f.date <= to).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   return json({ flights });
+}
+
+/* ---------- the waitlist ---------- */
+export const waitlisted = me => json({ error: me.status === 'denied' ? "This account doesn't have access" : "You're on the waitlist", waitlist: true, status: me.status }, 403);
+
+/** Admins: GET /api/admin/members -> {members}; POST /api/admin/members/:id {status: active|denied|waiting}. */
+async function adminMembers(env, me, M, id, b) {
+  if (!me.admin) return err(403, 'Only admins can manage members');
+  if (M === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT user_id AS id, email, name, created, status, decided FROM users WHERE auth_sub NOT LIKE 'dev:%' ORDER BY created DESC`).all();
+    return json({ members: results.map(r => ({ ...r, status: isAdmin(env, r.id) ? 'active' : r.status, admin: isAdmin(env, r.id) })) });
+  }
+  if (M === 'POST' && /^\d+$/.test(id || '')) {
+    if (!['active', 'denied', 'waiting'].includes(b.status)) return err(400, 'Send {status: "active" | "denied" | "waiting"}');
+    if (isAdmin(env, id)) return err(400, "Admins can't change their own access");
+    const r = await env.DB.prepare('UPDATE users SET status = ?, decided = ? WHERE user_id = ?').bind(b.status, Date.now(), Number(id)).run();
+    if (!r.meta?.changes) return err(404, 'No such member');
+    return json({ ok: true });
+  }
+  return err(405, 'Method not allowed');
 }

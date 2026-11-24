@@ -466,3 +466,23 @@ body.readonly .edit-only { display: none !important; }
 .fv-row input { width: 20px; height: 20px; flex: none; accent-color: var(--coral); }
 .fv-row b { display: block; font-weight: 650; font-size: 15px; }
 .fv-row small { display: block; color: var(--ink-2); font-size: 13px; }
+
+/* The waitlist screen, and Members (admins) */
+.waitlist { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px; }
+.wl-card { width: min(420px, 100%); text-align: center; display: grid; gap: 12px; }
+.wl-card .wl-logo { width: 96px; height: 96px; justify-self: center; margin-bottom: 8px; }
+.wl-card p { margin: 0; color: var(--ink-2); line-height: 1.5; }
+.wl-card .btn:first-of-type { margin-top: 12px; }
+.mem-h { font-size: 15px; margin: 18px 0 8px; }
+.mem-h:first-child { margin-top: 4px; }
+.mem-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mem-row .av-s { width: 36px; height: 36px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--fill); font-weight: 700; }
+.mem-who { flex: 1; min-width: 0; } .mem-who b, .mem-who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-who small { color: var(--ink-2); font-size: 13px; }
+.mem-acts { display: flex; gap: 6px; flex: none; }
+.mem-empty { margin: 0 0 8px; font-size: 14px; }
+.pill-s { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--fill); color: var(--ink-2); }
+#meBtn.has-badge { position: relative; }
+#meBtn.has-badge::after { content: attr(data-badge); position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--coral); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+/* A sheet over the trips screen hides its floating button (it showed through the glass). */
+body:has(.sheet-bg) .new-fab { visibility: hidden; }

@@ -45,15 +45,22 @@ export const createSession = (secret, sub, email, name) => {
   return signJwt(secret, { iss: SESSION_ISSUER, aud: SESSION_ISSUER, sub, email, name, iat: now, exp: now + SESSION_TTL });
 };
 
-/** Find or create the account for this identity; returns {userId, email, name}. */
+/* The waitlist. New accounts start as 'waiting' and can only see the waitlist screen (and delete themselves) until an
+   admin approves them ('active') or declines them ('denied'). Admins are the account ids in ADMIN_USER_IDS (and are
+   always active). WAITLIST = "off" lets everyone straight in. */
+export const isAdmin = (env, id) => (env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean).includes(String(id));
+const account = (env, row) => ({ userId: row.user_id, email: row.email, name: row.name, admin: isAdmin(env, row.user_id),
+  status: isAdmin(env, row.user_id) ? 'active' : row.status || 'active' });
+
+/** Find or create the account for this identity; returns {userId, email, name, status, admin}. */
 export async function userFor(env, authSub, email, name) {
-  const now = Date.now();
-  await env.DB.prepare(`INSERT INTO users (auth_sub, email, name, created) VALUES (?, ?, ?, ?)
+  const now = Date.now(), first = env.WAITLIST === 'off' ? 'active' : 'waiting';
+  await env.DB.prepare(`INSERT INTO users (auth_sub, email, name, created, status) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (auth_sub) DO UPDATE SET
       email = CASE WHEN excluded.email <> '' THEN excluded.email ELSE users.email END,
-      name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE users.name END`).bind(authSub, email || '', name || '', now).run();
-  const row = await env.DB.prepare('SELECT user_id, email, name FROM users WHERE auth_sub = ?').bind(authSub).first();
-  return { userId: row.user_id, email: row.email, name: row.name };
+      name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE users.name END`).bind(authSub, email || '', name || '', now, first).run();
+  const row = await env.DB.prepare('SELECT user_id, email, name, status FROM users WHERE auth_sub = ?').bind(authSub).first();
+  return account(env, row);
 }
 
 /** The signed-in user for a request, or null. Dev auth ("Dev <name>") only when ALLOW_DEV_AUTH=true (local testing). */
@@ -65,8 +72,8 @@ export async function authenticate(req, env) {
   if (scheme !== 'Bearer' || !value || !env.AUTH_SESSION_SECRET) return null;
   try {
     const p = await verifyJwt(env.AUTH_SESSION_SECRET, value, SESSION_ISSUER);
-    const row = await env.DB.prepare('SELECT user_id, email, name FROM users WHERE auth_sub = ?').bind(p.sub).first();
-    return row ? { userId: row.user_id, email: row.email, name: row.name } : null;
+    const row = await env.DB.prepare('SELECT user_id, email, name, status FROM users WHERE auth_sub = ?').bind(p.sub).first();
+    return row ? account(env, row) : null;
   } catch { return null; }
 }
 
