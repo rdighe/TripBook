@@ -153,12 +153,25 @@ function showSignIn() {
       ${NATIVE ? `<button class="sso apple" id="appleBtn">${ic('apple')}Continue with Apple</button>` : ''}
       <p class="t-foot" id="signinMsg" role="alert" style="color:var(--red);min-height:18px;margin:6px 0 0;font-weight:700"></p>
       <p class="t-sub muted" style="margin-top:14px">Your trips are private to you and the tripmates you invite. <a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy policy</a></p>
+      <details class="review-signin" style="margin-top:14px;font-size:14px"><summary style="cursor:pointer;opacity:.75">App Review sign-in</summary>
+        <form id="reviewForm" style="display:grid;gap:8px;margin-top:10px">
+          <input class="field" name="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="none" required>
+          <input class="field" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+          <button class="sso" type="submit">Sign in</button></form></details>
     </main>`;
   $('#googleBtn').onclick = () => {
     if (NATIVE) return postNative({ type: 'signin', provider: 'google' });
     location.href = API + '/api/auth/google/start?redirect=' + encodeURIComponent(location.origin + BASE + location.search);
   };
   $('#appleBtn')?.addEventListener('click', () => postNative({ type: 'signin', provider: 'apple' }));
+  $('#reviewForm').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, btn = f.querySelector('button'); btn.disabled = true;
+    try {
+      const r = await fetch(API + '/api/auth/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: f.email.value, password: f.password.value }) });
+      const b = await r.json().catch(() => ({})); if (!r.ok || !b.token) throw new Error(b.error || 'Sign-in failed; try again');
+      window.tbSignedIn(b);
+    } catch (err) { window.tbSignInError(err.message); btn.disabled = false; }
+  };
 }
 
 /* ---------- Trips home ---------- */

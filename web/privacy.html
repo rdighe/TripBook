@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TripBook privacy policy</title>
-<meta name="description" content="What TripBook collects, where it is kept, who it is shared with and how to delete it.">
+<title>TripBook and FlightView privacy policy</title>
+<meta name="description" content="What TripBook and FlightView collect, where it is kept, who it is shared with and how to delete it.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 :root { --ink: #1B1A17; --ink-2: #4A463F; --line: #E6DFD2; --ground: #F6F1E7; --paper: #FFFFFF; --red: #D9472F; }
@@ -29,15 +29,15 @@ footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
 <main>
 <header><img src="icon.svg" alt=""><a href="./">Back to TripBook</a></header>
 <h1>Privacy policy</h1>
-<p class="updated">Last updated November 23, 2026</p>
+<p class="updated">Last updated November 24, 2026</p>
 
 <section class="card summary">
 <h2>In short</h2>
 <ul>
-<li>TripBook keeps your trips so you and the tripmates you invite can plan together.</li>
+<li>TripBook keeps your trips so you and the tripmates you invite can plan together. FlightView, its sister app, keeps your flights. Both use the same account.</li>
 <li>It has no ads, no analytics or tracking, and never sells your information.</li>
 <li>A trip is visible only to the people on it.</li>
-<li>You can delete your account, and the trips only you are on, from the app at any time.</li>
+<li>You can delete your account, and the trips and flights only you have, from either app at any time.</li>
 </ul>
 </section>
 
@@ -54,6 +54,17 @@ footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
 <li><strong>Who changed what:</strong> each change is recorded with the name of the person who made it, so tripmates can see the trip's activity.</li>
 </ul>
 <p>TripBook does not collect your location. If you tap "Show my location" on the map, your device shows where you are, and that location is not sent to TripBook.</p>
+</section>
+
+<section class="card">
+<h2>What FlightView collects</h2>
+<p>FlightView has no accounts of its own: you sign in with your TripBook account (Google or Apple), so everything above about your account applies. In addition, FlightView keeps:</p>
+<ul>
+<li><strong>Your flights:</strong> flight numbers, dates, airports, times, terminals and gates, and anything you choose to add, such as seat, cabin, confirmation code and notes. They come from lookups you run, imports (CSV, Wallet boarding passes, TripBook trips), or confirmation emails you forward to FlightView from your sign-in address.</li>
+<li><strong>Friends:</strong> the people you share flights with, by email or invite link. Friends see your upcoming and in-air flights read-only, without seat, confirmation code or notes. Either side can stop at any time. A flight you share by link can be opened by anyone who has the link, until you turn the link off.</li>
+<li><strong>A push token:</strong> if you allow notifications, a token that identifies your phone to Apple's notification service through Expo, so FlightView can alert you to gate changes and delays. Signing out removes it.</li>
+</ul>
+<p>FlightView does not collect your location, and does not use ads, analytics or tracking. Flight times and positions are for personal planning only; do not rely on them for operational or safety decisions.</p>
 </section>
 
 <section class="card">
@@ -78,6 +89,7 @@ footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
 <li><strong>Google sign-in</strong> and <strong>Sign in with Apple</strong> confirm who you are when you sign in.</li>
 <li><strong>Google Gemini</strong> receives the questions you ask the assistant, together with a summary of the trip (days, places, bookings, saved places and notes), and receives any confirmation you upload for TripBook to read. TripBook uses Google's paid Gemini API, under terms that say Google does not use this content to improve its products.</li>
 <li><strong>OpenStreetMap</strong> services provide map tiles, place search and travel times. Your device asks them directly for the map area you are viewing, the places you search for and the points of a route, so they see your IP address.</li>
+<li><strong>Flight-data providers</strong> (AeroDataBox, FlightStats, adsbdb and adsb.lol) receive the flight number and date, or the aircraft registration, that FlightView looks up for you, never your name or email. <strong>Open-Meteo</strong> provides airport weather for an airport's coordinates. <strong>Expo</strong> delivers push notifications and app updates.</li>
 <li><strong>Wikipedia</strong> provides place photos. TripBook's server asks it for photos by place name, without any information about you.</li>
 </ul>
 <p>Links in a trip, such as directions or phone numbers, open other apps like Google Maps only when you tap them.</p>
@@ -98,7 +110,7 @@ footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
 <ul>
 <li><strong>Delete things:</strong> anything you add can be deleted from the trip.</li>
 <li><strong>Leave or delete a trip:</strong> any tripmate can leave a trip; its owner can delete it for everyone, along with its files.</li>
-<li><strong>Delete your account:</strong> open your account menu on the trips screen and choose "Delete account". This removes your account and every trip only you are on, with its files. Trips you share stay with your tripmates, including what you added to them.</li>
+<li><strong>Delete your account:</strong> in TripBook open your account menu on the trips screen and choose "Delete account"; in FlightView open Settings and choose "Delete account". This removes your account, your flights and every trip only you are on, with its files. Trips you share stay with your tripmates, including what you added to them. FlightView's "Delete FlightView data" removes only your flights.</li>
 <li><strong>Remove it from your device:</strong> sign out, then delete the app or clear this website's data in your browser.</li>
 </ul>
 </section>
@@ -109,11 +121,16 @@ footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
 </section>
 
 <section class="card">
+<h2>Contact</h2>
+<p>Questions or requests about your information: use the contact details on <a href="https://foodscape.blog">foodscape.blog</a>.</p>
+</section>
+
+<section class="card">
 <h2>Changes</h2>
 <p>If this policy changes, the new version will be posted here with a new date.</p>
 </section>
 
-<footer>TripBook · foodscape.blog/travel</footer>
+<footer>TripBook and FlightView · foodscape.blog/travel</footer>
 </main>
 </body>
 </html>
