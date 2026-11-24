@@ -14,7 +14,6 @@
   --shadow: 0 1px 2px rgba(17, 24, 39, .06), 0 4px 14px rgba(17, 24, 39, .07);
   --shadow-up: 0 6px 24px rgba(17, 24, 39, .16);
   --scrim: rgba(17, 24, 39, .4);
-  --map-filter: none;
   --glass: rgba(255, 255, 255, .62); --glass-2: rgba(255, 255, 255, .78); --glass-rim: rgba(255, 255, 255, .75);
   --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .85), inset 0 0 0 .5px rgba(255, 255, 255, .5);
   --fill: rgba(118, 118, 128, .12); --fill-2: rgba(118, 118, 128, .2);
@@ -32,7 +31,7 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .4); --shadow-up: 0 6px 24px rgba(0, 0, 0, .6);
     --glass: rgba(40, 42, 48, .55); --glass-2: rgba(44, 46, 52, .78); --glass-rim: rgba(255, 255, 255, .1);
     --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .1), inset 0 0 0 .5px rgba(255, 255, 255, .08); --fill: rgba(118, 118, 128, .24); --fill-2: rgba(118, 118, 128, .32);
-    --scrim: rgba(0, 0, 0, .6); --map-filter: invert(.92) hue-rotate(180deg) saturate(.55) brightness(.95);
+    --scrim: rgba(0, 0, 0, .6);
 }
 
 * { box-sizing: border-box; }
@@ -328,9 +327,12 @@ select.field { appearance: none; }
 .map-card b { display: block; font-weight: 600; font-size: 14px; line-height: 1.25; }
 .map-card span { font-size: 12.5px; color: var(--ink-2); }
 .map { background: var(--paper-2); }
-.leaflet-container { font-family: var(--font); background: var(--paper-2); }
-.leaflet-tile-pane { filter: var(--map-filter); }
-.leaflet-control-attribution { font-size: 10px; background: rgba(255, 255, 255, .8) !important; }
+.maplibregl-map { font-family: var(--font); }
+.maplibregl-ctrl-attrib { font-size: 10px; }
+[data-theme="dark"] .maplibregl-ctrl-attrib { background: rgba(26, 27, 30, .8); color: var(--ink-2); }
+[data-theme="dark"] .maplibregl-ctrl-attrib a { color: var(--ink); }
+[data-theme="dark"] .maplibregl-ctrl-attrib-button { filter: invert(1); }
+.here { width: 16px; height: 16px; border-radius: 50%; background: #1c7ed6; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(28, 126, 214, .2), 0 1px 4px rgba(0, 0, 0, .3); }
 .pin { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 700 12.5px var(--font); border: 2.5px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); font-variant-numeric: tabular-nums; }
 .pin.saved { background: #fff; color: var(--coral); border-color: var(--coral); }
 .pin.dim { opacity: .32; }

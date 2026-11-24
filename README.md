@@ -12,7 +12,7 @@ A Wanderlog-style trip planner for friends and family: sign in with Google or Ap
 | `web/` | The app UI: a single `index.html` (sign-in, My trips, the trip planner), plus a service worker, manifest and icons. |
 | `server/` | One Cloudflare Worker: Google/Apple sign-in (`auth.js`, same flow as WineTracker), the trips API (`api.js`), the website (from Workers KV), and the legacy sync (`legacy.js`). Data lives in D1 (`schema.sql`). |
 | `app/` | The Expo iOS app: a native shell around the bundled web app. It adds native Google/Apple sign-in, Face ID, reminders, PDF viewing and the share sheet. |
-| `tools/build.mjs` | Inlines Leaflet into `index.html` and writes `dist/` (website) and `app/web/bundle.js` (iOS app). |
+| `tools/build.mjs` | Inlines MapLibre GL into `index.html` and writes `dist/` (website) and `app/web/bundle.js` (iOS app). |
 | `tools/deploy-web.mjs` | Uploads `dist/` to the website. |
 | `tools/import-trip.mjs` | Imports a trip from `trips/<name>/trip.json` into someone's account (with its PDFs). |
 | `tools/trip.mjs` | Encrypts and decrypts the trip files kept in `trips/`. Plaintext `trip.json` and `docs-src/` are git-ignored. |

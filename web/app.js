@@ -463,49 +463,93 @@ function attachSearch(input, onPick) {
 }
 
 /* ================= Map ================= */
-let map = null, layer = null, markers = {};
+/* MapLibre GL with OpenFreeMap's vector styles (free, keyless, OpenStreetMap data): Liberty in light, Dark in dark (its water tinted so coasts read).
+   The style, tiles, fonts and icons load through Cache Storage ('tb-tiles'): tiles, fonts and icons cache-first,
+   the style and tile index network-first, so places already seen draw offline. Nothing is bulk-downloaded. */
+let map = null, markers = {}, pins = [], here = null;
 const mapEl = document.createElement('div'); mapEl.className = 'map';
+const mapDark = () => document.documentElement.dataset.theme === 'dark';
+const tbc = u => /^https:\/\//.test(u) ? 'tbc://' + u.slice(8) : u;
+const styleUrl = () => tbc(`https://tiles.openfreemap.org/styles/${mapDark() ? 'dark' : 'liberty'}`);
+function cacheProtocol() {
+  maplibregl.addProtocol('tbc', async (params, ctl) => {
+    const url = 'https://' + params.url.slice(6), index = params.type === 'json' && !/\/sprites\//.test(url);
+    let c = null, r; try { c = await caches.open('tb-tiles'); } catch {}
+    if (!index && c) r = await c.match(url).catch(() => null);
+    if (!r) {
+      try { r = await fetch(url, { signal: ctl.signal, referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok && c) c.put(url, r.clone()).catch(() => {}); }
+      catch (e) { r = index && c && await c.match(url).catch(() => null); if (!r) throw e; }
+    }
+    if (r.status === 204) return { data: new ArrayBuffer(0) };
+    if (!r.ok) throw new Error(`${r.status} ${url}`);
+    if (params.type !== 'json') return { data: await r.arrayBuffer() };
+    const j = await r.json();
+    // Route what the style and tile index point at back through here.
+    if (Array.isArray(j.tiles)) j.tiles = j.tiles.map(tbc);
+    if (j.sources) { for (const src of Object.values(j.sources)) { if (src.url) src.url = tbc(src.url); if (src.tiles) src.tiles = src.tiles.map(tbc); } if (j.glyphs) j.glyphs = tbc(j.glyphs); if (typeof j.sprite === 'string') j.sprite = tbc(j.sprite); }
+    return { data: j };
+  });
+}
 function placeMap() {
   const host = desktop() ? $('#mapcol') : $('#mapHost');
-  if (host && mapEl.parentElement !== host) { host.appendChild(mapEl); setTimeout(() => { initMap(); map?.invalidateSize(); }, 30); }
+  if (host && mapEl.parentElement !== host) { host.appendChild(mapEl); setTimeout(() => { initMap(); map?.resize(); }, 30); }
 }
 function initMap() {
   if (map) return;
-  if (typeof L === 'undefined') { mapEl.innerHTML = '<p class="muted" style="padding:20px">The map needs one online visit first.</p>'; return; }
-  map = L.map(mapEl, { zoomControl: false, worldCopyJump: true });
-  const Cached = L.TileLayer.extend({ createTile(coords, done) {
-    const img = document.createElement('img'); img.alt = ''; const url = this.getTileUrl(coords);
-    (async () => { try { const c = await caches.open('tb-tiles'); let r = await c.match(url);
-        if (!r) { r = await fetch(url, { referrerPolicy: 'strict-origin-when-cross-origin' }); if (r.ok) c.put(url, r.clone()); }
-        img.src = URL.createObjectURL(await r.blob()); img.onload = () => { URL.revokeObjectURL(img.src); done(null, img); }; }
-      catch { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; } })();
-    return img; } });
-  new Cached('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
-  layer = L.layerGroup().addTo(map);
-  renderMap(); mapDay >= 0 ? fitDay(mapDay) : fitAll();
+  if (typeof maplibregl === 'undefined') { mapEl.innerHTML = '<p class="muted" style="padding:20px">The map needs one online visit first.</p>'; return; }
+  cacheProtocol();
+  map = new maplibregl.Map({ container: mapEl, style: styleUrl(), center: [0, 20], zoom: 1.5, maxZoom: 19, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, touchPitch: false });
+  map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation();
+  // Day routes live in their own source, added again whenever the style changes (light and dark).
+  map.on('style.load', () => {
+    if (mapDark() && map.getLayer('water')) map.setPaintProperty('water', 'fill-color', '#18222d');
+    map.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'routes-casing', type: 'line', source: 'routes', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'z'] }, paint: { 'line-color': mapDark() ? '#0e0f11' : '#ffffff', 'line-width': ['+', ['get', 'w'], 3], 'line-opacity': ['*', ['get', 'o'], .9] } });
+    map.addLayer({ id: 'routes', type: 'line', source: 'routes', layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'z'] }, paint: { 'line-color': ['get', 'c'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'o'] } });
+    renderMap();
+  });
+  map.once('load', () => mapEl.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+  new MutationObserver(() => { const u = styleUrl(); if (map && map._tbStyle !== u) { map._tbStyle = u; map.setStyle(u, { diff: false }); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  map._tbStyle = styleUrl();
+  mapDay >= 0 ? fitDay(mapDay) : fitAll();
 }
-const pinIcon = (cls, color, label) => { const z = /idea/.test(cls) ? 24 : 28; return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="${color ? 'background:' + color : ''}">${label}</div>`, iconSize: [z, z], iconAnchor: [z / 2, z / 2], popupAnchor: [0, -z / 2] }); };
+function pinAt(lat, lng, cls, color, label, { title, onClick, z = 0 } = {}) {
+  const size = /idea/.test(cls) ? 24 : 28, el = document.createElement('div');
+  el.style.cssText = `width:${size}px;height:${size}px;z-index:${z}`;
+  el.innerHTML = `<div class="pin ${cls}" style="${color ? 'background:' + color : ''}">${label}</div>`;
+  if (title) { el.title = title; el.setAttribute('aria-label', title); el.setAttribute('role', 'button'); }
+  if (onClick) { el.style.cursor = 'pointer'; el.addEventListener('click', e => { e.stopPropagation(); onClick(); }); }
+  const m = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map); pins.push(m); return m;
+}
 function renderMap() {
-  if (!map) return; layer.clearLayers(); markers = {};
+  if (!map) return; pins.forEach(m => m.remove()); pins = []; markers = {};
+  const lines = [];
   TRIP.days.forEach((d, di) => {
     const pts = [], dim = mapDay >= 0 && mapDay !== di;
     dayStops(di).forEach(s => {
       const p = posOf(s); if (!p || s.type === 'note') return;
       const idea = s.status === 'claude'; if (idea && (!showIdeas || dim)) return;
-      if (!idea && !p.world) pts.push([p.lat, p.lng]);
-      if (isLodgePill(s) && !s._n) { /* hotels show once, as a bed pin */ }
-      const label = idea ? ic('sparkle', 'xs') : isLodgePill(s) ? '' : s._n;
-      const m = L.marker([p.lat, p.lng], { icon: pinIcon(`${idea ? 'idea' : ''}${dim ? ' dim' : ''}${selKey === di + '|' + s.key ? ' sel' : ''}`, idea ? '' : d.color, label), zIndexOffset: dim ? -500 : 0, title: s.title });
-      m.on('click', () => stopSheet(di, s.key)); m.addTo(layer); markers[di + '|' + s.key] = m;
+      if (!idea && !p.world) pts.push([p.lng, p.lat]);
+      const label = idea ? ic('sparkle', 'xs') : isLodgePill(s) ? '' : s._n; // hotels show once, as a bed pin
+      markers[di + '|' + s.key] = pinAt(p.lat, p.lng, `${idea ? 'idea' : ''}${dim ? ' dim' : ''}${selKey === di + '|' + s.key ? ' sel' : ''}`, idea ? '' : d.color, label, { title: s.title, z: dim ? 0 : 2, onClick: () => stopSheet(di, s.key) });
     });
-    if (pts.length > 1) L.polyline(pts, { color: d.color, weight: dim ? 2 : 4, opacity: dim ? .2 : .85 }).addTo(layer);
+    if (pts.length > 1) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: pts }, properties: { c: d.color, w: dim ? 2 : 4, o: dim ? .25 : .9, z: dim ? 0 : 1 } });
   });
-  E.places.forEach(p => { if (p.lat == null) return; const m = L.marker([p.lat, p.lng], { icon: pinIcon('saved', '', '★'), title: p.name }); m.on('click', () => placeSheet(p.id)); m.addTo(layer); });
+  E.places.forEach(p => { if (p.lat != null) pinAt(p.lat, p.lng, 'saved', '', '★', { title: p.name, z: 1, onClick: () => placeSheet(p.id) }); });
+  map.getSource('routes')?.setData({ type: 'FeatureCollection', features: lines });
 }
-function fitPts(pts) { if (!map) return; if (!pts.length) return map.setView([20, 0], 2); pts.length === 1 ? map.setView(pts[0], 12) : map.fitBounds(pts, { padding: [50, 50], maxZoom: 13 }); }
+function fitPts(pts) {
+  if (!map) return; map.resize();
+  if (!pts.length) return map.jumpTo({ center: [0, 20], zoom: 1.5 });
+  if (pts.length === 1) return map.jumpTo({ center: [pts[0][1], pts[0][0]], zoom: 12 });
+  const b = new maplibregl.LngLatBounds(); pts.forEach(p => b.extend([p[1], p[0]]));
+  // On the phone's full-screen map, keep the pins clear of the buttons and the day sheet.
+  const sheet = $('#mapview .map-sheet'), padding = sheet ? { top: 70, left: 70, right: 70, bottom: sheet.offsetHeight + 40 } : 50;
+  map.fitBounds(b, { padding, maxZoom: 13, duration: 0 });
+}
 function fitAll() { fitPts([...Object.values(TRIP.places).filter(p => !p.world), ...E.places, ...Object.values(E.stops).flat()].filter(p => p.lat != null).map(p => [p.lat, p.lng])); }
 function fitDay(di) { setTimeout(() => fitPts(dayStops(di).map(posOf).filter(p => p && !p.world).map(p => [p.lat, p.lng])), 60); }
-function focusMarker(di, key) { const m = markers[di + '|' + key]; if (m && map && desktop()) map.setView(m.getLatLng(), Math.max(map.getZoom(), 13)); }
+function focusMarker(di, key) { const m = markers[di + '|' + key]; if (m && map && desktop()) map.easeTo({ center: m.getLngLat(), zoom: Math.max(map.getZoom(), 13) }); }
 function openMap(di = mapDay) {
   if (desktop()) { mapDay = di; renderMap(); return di >= 0 ? fitDay(di) : fitAll(); }
   mapDay = di;
@@ -521,14 +565,14 @@ function openMap(di = mapDay) {
     <div class="map-sheet">${sheet()}</div>`;
   document.body.appendChild(ov);
   const centerChip = () => ov.querySelector('.chips-row [aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  centerChip(); placeMap(); setTimeout(() => { map?.invalidateSize(); di >= 0 ? fitDay(di) : fitAll(); renderMap(); }, 80);
+  centerChip(); placeMap(); setTimeout(() => { map?.resize(); di >= 0 ? fitDay(di) : fitAll(); renderMap(); }, 80);
   ov.addEventListener('click', e => {
     if (e.target.closest('[data-mapclose]')) { ov.remove(); return; }
     if (e.target.closest('[data-mapai]')) { ov.remove(); return show('explore'); }
     if (e.target.closest('[data-mapfit]')) { mapDay = -1; renderMap(); fitAll(); ov.querySelector('.map-sheet').innerHTML = sheet(); centerChip(); return; }
-    if (e.target.closest('[data-locate]')) { navigator.geolocation?.getCurrentPosition(pos => { L.circleMarker([pos.coords.latitude, pos.coords.longitude], { radius: 8, color: '#fff', weight: 3, fillColor: '#1c7ed6', fillOpacity: 1 }).addTo(layer); map.setView([pos.coords.latitude, pos.coords.longitude], 14); }, () => toast('Location is off for TripBook')); return; }
+    if (e.target.closest('[data-locate]')) { navigator.geolocation?.getCurrentPosition(pos => { const ll = [pos.coords.longitude, pos.coords.latitude]; if (!here) { const el = document.createElement('div'); el.className = 'here'; here = new maplibregl.Marker({ element: el }); } here.setLngLat(ll).addTo(map); map.easeTo({ center: ll, zoom: 14 }); }, () => toast('Location is off for TripBook')); return; }
     const md2 = e.target.closest('[data-mday]'); if (md2) { mapDay = +md2.dataset.mday; renderMap(); mapDay < 0 ? fitAll() : fitDay(mapDay); ov.querySelector('.map-sheet').innerHTML = sheet(); centerChip(); hydratePhotos(ov); return; }
-    const ms = e.target.closest('[data-mapstop]'); if (ms) { const [d2, k] = ms.dataset.mapstop.split('|'); const m = markers[d2 + '|' + k]; if (m) map.setView(m.getLatLng(), 14); stopSheet(+d2, k); }
+    const ms = e.target.closest('[data-mapstop]'); if (ms) { const [d2, k] = ms.dataset.mapstop.split('|'); const m = markers[d2 + '|' + k]; if (m) map.easeTo({ center: m.getLngLat(), zoom: 14 }); stopSheet(+d2, k); }
   });
 }
 

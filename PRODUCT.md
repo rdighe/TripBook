@@ -25,7 +25,7 @@ Wanderlog and Wanderlog Pro's functionality for a private circle, with no ads, n
 - Sign in with Google (web and app) or Apple (app). Invite links (`/join/<code>`) add tripmates as editors or viewers.
 - Live sync: each device uploads its changes; everyone merges everyone's, with an activity log of who changed what.
 - On the phone: Face ID lock, local reminders before flights, transfers and check-ins, native PDF viewer and share sheet. Maps, Gmail, phone and WhatsApp links open the native apps.
-- Map tiles come from OpenStreetMap: the site sends its origin as the referrer and bulk tile downloads are not allowed. Place search uses OpenStreetMap Nominatim.
+- The map is MapLibre GL with OpenFreeMap's free, keyless vector tiles of OpenStreetMap data (Liberty style in light, Dark in dark), cached on the device as viewed; nothing is bulk-downloaded. Place search uses OpenStreetMap Nominatim.
 
 ## Capabilities and Constraints
 
