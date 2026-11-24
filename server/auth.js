@@ -100,7 +100,8 @@ const text = (msg, status = 400) => new Response(msg, { status, headers: { 'Cont
    that site's small return page (web/google-return.html), which hands the result straight to googleCallback below.
    Each return page must also be an authorized redirect URI on the Google OAuth client. */
 function returnPageFor(redirect, env, selfOrigin) {
-  let origin; try { origin = new URL(redirect).origin; } catch { origin = ''; }
+  // A site matches by origin; an app (tripbook://auth, flightview://auth) by its scheme, listed as "tripbook:".
+  let origin; try { const u = new URL(redirect); origin = u.origin !== 'null' ? u.origin : u.protocol; } catch { origin = ''; }
   for (const pair of (env.GOOGLE_RETURN_PAGES || '').split(',')) {
     const [o, page] = pair.split('=').map(s => s && s.trim());
     if (o && page && o === origin) return page;

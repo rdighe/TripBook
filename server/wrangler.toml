@@ -32,9 +32,9 @@ WAITLIST = "on"
 APP_SCHEMES = "tripbook,flightview"
 # Other sites that host the web app or share its accounts (FlightView): CORS for the API, and where Google sign-in may return to.
 ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog,https://flightview.rohandighe1.workers.dev"
-# Google sign-in from these sites returns through the site's own page, so Google's screen names that site.
+# Google sign-in from these sites (and the iOS apps, by scheme) returns through the site's own page, so Google's screen names that site.
 # Each page must be listed as an authorized redirect URI on the Google OAuth client.
-GOOGLE_RETURN_PAGES = "https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/"
+GOOGLE_RETURN_PAGES = "https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/,tripbook:=https://foodscape.blog/travel/auth/,flightview:=https://foodscape.blog/travel/auth/"
 # FlightView (rdighe/FlightView) signs in with TripBook accounts, so its app scheme and bundle ID are accepted too.
 APPLE_BUNDLE_IDS = "com.rohanatstanford.tripbook,com.rohanatstanford.flightview"
 # GOOGLE_CLIENT_ID is set here once created; GOOGLE_CLIENT_SECRET and AUTH_SESSION_SECRET are Worker secrets.
