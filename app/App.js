@@ -21,6 +21,7 @@ const BASE_URL = 'https://tripbook.rohandighe1.workers.dev/';
 const API = BASE_URL.replace(/\/$/, '');
 const AUTH_RETURN = 'tripbook://auth';
 const LOCK_AFTER_MS = 5 * 60 * 1000; // ask for Face ID again after five minutes in the background
+const PING_TIMEOUT_MS = 2000; // a live page answers a ping at once; no answer means its web process is gone
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 Notifications.setNotificationHandler({
@@ -82,6 +83,30 @@ export default function App() {
   const bgAt = useRef(0);
   const authing = useRef(false);
 
+  // White screen after switching apps: iOS can kill the WebView's web content process while TripBook is in the
+  // background (memory pressure), leaving a blank view. Remount the WebView (key bump) to load the bundled page
+  // again; it restores its session and caches from localStorage, so the user lands back in the app. The Face ID
+  // lock lives here, not in the page, so a remount doesn't touch it.
+  const [webKey, setWebKey] = useState(0);
+  const remountedAt = useRef(0);
+  const pageReady = useRef(false);
+  const ping = useRef(null); // { id, timer } while waiting for the page to answer
+  const remount = useCallback(() => {
+    // The library also fires onContentProcessDidTerminate when a WebView is torn down, so ignore the old view's
+    // event right after a remount instead of remounting in a loop.
+    if (Date.now() - remountedAt.current < 3000) return;
+    remountedAt.current = Date.now(); pageReady.current = false;
+    if (ping.current) { clearTimeout(ping.current.timer); ping.current = null; }
+    setWebKey(k => k + 1);
+  }, []);
+  // Back in the app: ask the page to answer. A dead or emptied page can't, so remount it.
+  const checkAlive = useCallback(() => {
+    if (!pageReady.current || ping.current) return;
+    const id = String(Date.now());
+    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, PING_TIMEOUT_MS) };
+    web.current?.injectJavaScript(`window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); true;`);
+  }, [remount]);
+
   // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
   // background timer is cleared before asking; otherwise coming back from the prompt would ask again, in a loop.
   const unlock = useCallback(async () => {
@@ -106,6 +131,8 @@ export default function App() {
     })();
     const sub = AppState.addEventListener('change', s => {
       if (s === 'background' && !authing.current) bgAt.current = Date.now();
+      if (s === 'background' && ping.current) { clearTimeout(ping.current.timer); ping.current = null; }
+      if (s === 'active') checkAlive();
       if (s !== 'active' || authing.current) return;
       const away = bgAt.current ? Date.now() - bgAt.current : 0; bgAt.current = 0;
       if (hasTrip.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
@@ -115,10 +142,14 @@ export default function App() {
     Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
     const linkSub = Linking.addEventListener('url', onUrl);
     return () => { sub.remove(); linkSub.remove(); };
-  }, [unlock]);
+  }, [unlock, checkAlive]);
 
   const onMessage = useCallback(async e => {
     let m; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
+    if (m?.type === 'nativePong') {
+      if (ping.current?.id === m.id) { clearTimeout(ping.current.timer); ping.current = null; if (!m.alive) remount(); }
+      return;
+    }
     try {
       if (m.type === 'unlocked' && !hasTrip.current) { hasTrip.current = true; await FS.writeAsStringAsync(FS.documentDirectory + 'has-trip', '1'); }
       if (m.type === 'reminders' && Array.isArray(m.items)) await scheduleReminders(m.items);
@@ -138,7 +169,7 @@ export default function App() {
       }
       if (m.type === 'save') { const uri = await writeTemp(m.name, m.b64); await Sharing.shareAsync(uri, { mimeType: m.mime, dialogTitle: m.name }); }
     } catch (err) { console.warn('TripBook bridge', m.type, err); }
-  }, []);
+  }, [remount]);
 
   // Keep the app inside the page; send everything else (Maps, Gmail, phone, WhatsApp) to iOS.
   const onNav = useCallback(req => {
@@ -148,16 +179,22 @@ export default function App() {
     return false;
   }, []);
 
+  // The page's ground colour (web/styles.css --ground), so a reload or a dead page never shows white.
+  const bg = dark ? '#0e0f11' : '#f3f4f6';
   return (
     <SafeAreaProvider>
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <View style={[styles.fill, dark && { backgroundColor: "#0e0f11" }]}>
+      <View style={[styles.fill, { backgroundColor: bg }]}>
         <WebView
+          key={webKey}
           ref={web}
           source={{ html, baseUrl: BASE_URL }}
           originWhitelist={['*']}
           onMessage={onMessage}
           onShouldStartLoadWithRequest={onNav}
+          onLoadEnd={() => { pageReady.current = true; }}
+          onContentProcessDidTerminate={remount}
+          onRenderProcessGone={remount}
           setSupportMultipleWindows={false}
           javaScriptEnabled
           domStorageEnabled
@@ -165,7 +202,7 @@ export default function App() {
           allowsInlineMediaPlayback
           contentInsetAdjustmentBehavior="never"
           automaticallyAdjustContentInsets={false}
-          style={styles.fill}
+          style={[styles.fill, { backgroundColor: bg }]}
         />
         {(locked || checking) && (
           <View style={styles.lock}>
