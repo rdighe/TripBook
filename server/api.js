@@ -22,6 +22,7 @@
 //   DELETE /api/trips/:id/files/:fileId    editors and owners
 //   POST   /api/trips/:id/assist {messages}-> {answer, places}  trip assistant (Gemini), any tripmate
 //   POST   /api/trips/:id/extract?name= (raw PDF, .eml or image) -> {bookings}   read a confirmation, editors and owners
+import { mapkitConfigured, mapkitToken } from './mapkit.js';
 import { authenticate } from './auth.js';
 
 const MAX_STATE = 1024 * 1024;
@@ -102,6 +103,8 @@ export async function handleApi(req, env, url) {
     }
   }
 
+  // Apple Maps (MapKit JS) for the map, when the server has a MapKit key (mapkit.js).
+  if (path[0] === 'mapkit-token' && M === 'GET') return mapkitConfigured(env) ? json(await mapkitToken(env)) : err(404, 'Apple Maps is not set up on this server');
   if (path[0] === 'photo' && M === 'GET') return photoSearch(url);
 
   if (path[0] !== 'trips') return err(404, 'Not found');
