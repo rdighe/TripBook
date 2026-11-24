@@ -467,9 +467,108 @@ let map = null, layer = null, markers = {};
 const mapEl = document.createElement('div'); mapEl.className = 'map';
 function placeMap() {
   const host = desktop() ? $('#mapcol') : $('#mapHost');
-  if (host && mapEl.parentElement !== host) { host.appendChild(mapEl); setTimeout(() => { initMap(); map?.invalidateSize(); }, 30); }
+  if (host && mapEl.parentElement !== host) { host.appendChild(mapEl); setTimeout(() => { initMap(); map?.invalidateSize?.(); }, 30); }
 }
+/* ================= Apple Maps (MapKit JS) =================
+   Menu > Map picks Apple Maps (the default) or OpenStreetMap. Apple Maps needs a token from the server
+   (/api/mapkit-token, signed with a MapKit key); until the server has one, or if MapKit can't load, OpenStreetMap is
+   used and the menu says why. */
+let MK = null, MK_STATE = '', MK_WHY = '';
+const mapPref = () => LS.get('tb:map') || 'apple';
+function loadMapKit() {
+  if (window.mapkit?.Map) return Promise.resolve();
+  return new Promise((res, rej) => {
+    window.__tbMapKit = () => res();
+    const s = document.createElement('script');
+    s.src = 'https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js'; s.crossOrigin = 'anonymous';
+    s.dataset.libraries = 'map,annotations,overlays'; s.dataset.callback = '__tbMapKit';
+    s.onerror = () => rej(new Error('unavailable'));
+    document.head.appendChild(s);
+  });
+}
+async function mapkitToken() {
+  const r = await fetch(API + '/api/mapkit-token', { headers: { Authorization: authHeader() } });
+  if (r.status === 404) throw new Error('not set up');
+  if (!r.ok) throw new Error('unavailable');
+  return (await r.json()).token;
+}
+const mkScheme = () => (document.documentElement.dataset.theme === 'dark' ? mapkit.Map.ColorSchemes.Dark : mapkit.Map.ColorSchemes.Light);
+async function initAppleMap() {
+  MK_STATE = 'loading';
+  const fail = why => { if (MK_STATE === 'failed') return; MK_STATE = 'failed'; MK_WHY = why; try { MK?.destroy(); } catch {} MK = null; mapEl.innerHTML = ''; initLeaflet(); };
+  try {
+    const first = await mapkitToken();
+    await loadMapKit();
+    if (!initAppleMap.done) {
+      initAppleMap.done = true; let used = false;
+      mapkit.init({ authorizationCallback: done => { if (!used) { used = true; return done(first); } mapkitToken().then(done).catch(() => done('')); } });
+      mapkit.addEventListener('error', e => { console.warn('MapKit', e.status); if (MK_STATE !== 'ready') fail(e.status === 'Unauthorized' ? 'key rejected' : 'unavailable'); });
+    }
+    if (MK_STATE === 'failed') return;
+    MK = new mapkit.Map(mapEl, { colorScheme: mkScheme(), showsCompass: mapkit.FeatureVisibility.Hidden, showsScale: mapkit.FeatureVisibility.Hidden,
+      showsZoomControl: false, showsMapTypeControl: false, showsUserLocationControl: false, isRotationEnabled: false, showsPointsOfInterest: true });
+    MK.addEventListener('select', e => { const d = e.annotation?.data; if (e.annotation) MK.selectedAnnotation = null; d?.onClick?.(); });
+    MK_STATE = 'ready';
+    renderMap(); mapDay >= 0 ? fitDay(mapDay) : fitAll();
+  } catch (e) { fail(e.message); }
+}
+/* MapKit places an annotation by its element's bottom centre, so each pin is a 0 × 0 anchor with the pin centred on it. */
+function mkPin(lat, lng, html, onClick, title) {
+  const wrap = document.createElement('div'); wrap.style.cssText = 'position:relative;width:0;height:0;overflow:visible';
+  wrap.innerHTML = `<div style="position:absolute;left:0;top:0;transform:translate(-50%,-50%)">${html}</div>`;
+  return new mapkit.Annotation(new mapkit.Coordinate(lat, lng), () => wrap, { calloutEnabled: false, enabled: !!onClick, data: { onClick }, title: title || '',
+    displayPriority: mapkit.Annotation.DisplayPriority.Required, collisionMode: mapkit.Annotation.CollisionMode.None });
+}
+function mkRender() {
+  MK.colorScheme = mkScheme();
+  MK.removeOverlays(MK.overlays); MK.removeAnnotations(MK.annotations); markers = {};
+  const an = [], ov = [];
+  TRIP.days.forEach((d, di) => {
+    const pts = [], dim = mapDay >= 0 && mapDay !== di;
+    dayStops(di).forEach(s => {
+      const p = posOf(s); if (!p || s.type === 'note') return;
+      const idea = s.status === 'claude'; if (idea && (!showIdeas || dim)) return;
+      if (!idea && !p.world) pts.push(new mapkit.Coordinate(p.lat, p.lng));
+      const label = idea ? ic('sparkle', 'xs') : isLodgePill(s) ? '' : s._n, z = idea ? 24 : 28;
+      const cls = `${idea ? 'idea' : ''}${dim ? ' dim' : ''}${selKey === di + '|' + s.key ? ' sel' : ''}`;
+      an.push(mkPin(p.lat, p.lng, `<div class="pin ${cls}" style="width:${z}px;height:${z}px;${!idea && d.color ? 'background:' + d.color : ''}">${label}</div>`, () => stopSheet(di, s.key), s.title));
+      markers[di + '|' + s.key] = { getLatLng: () => [p.lat, p.lng] };
+    });
+    if (pts.length > 1) ov.push(new mapkit.PolylineOverlay(pts, { enabled: false, style: new mapkit.Style({ strokeColor: d.color, lineWidth: dim ? 2 : 4, strokeOpacity: dim ? .2 : .85, lineJoin: 'round', lineCap: 'round' }) }));
+  });
+  E.places.forEach(p => { if (p.lat == null) return; an.push(mkPin(p.lat, p.lng, '<div class="pin saved" style="width:28px;height:28px">★</div>', () => placeSheet(p.id), p.name)); });
+  MK.addOverlays(ov); MK.addAnnotations(an);
+}
+/* A zoom level (as Leaflet counts them) to the span MapKit wants, for this map's size. */
+function mkView(lat, lng, zoom) {
+  const w = mapEl.clientWidth || 400, h = mapEl.clientHeight || 400, lon = 360 / 2 ** zoom * (w / 256), la = lon * h / w * Math.cos(lat * Math.PI / 180);
+  MK.setRegionAnimated(new mapkit.CoordinateRegion(new mapkit.Coordinate(lat, lng), new mapkit.CoordinateSpan(Math.max(.002, la), Math.max(.002, lon))), true);
+}
+function mkFit(pts) {
+  if (!pts.length) return mkView(20, 0, 2);
+  if (pts.length === 1) return mkView(pts[0][0], pts[0][1], 12);
+  const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), n = Math.max(...la), s = Math.min(...la), e = Math.max(...lo), w = Math.min(...lo);
+  MK.padding = new mapkit.Padding(50, 50, 50, 50);
+  MK.setRegionAnimated(new mapkit.CoordinateRegion(new mapkit.Coordinate((n + s) / 2, (e + w) / 2), new mapkit.CoordinateSpan(Math.max(.01, (n - s) * 1.1), Math.max(.01, (e - w) * 1.1))), true);
+}
+function setMapView(ll, zoom) { if (MK) return mkView(ll[0], ll[1], zoom); map?.setView(ll, zoom); }
+function switchMap() {
+  try { MK?.destroy(); } catch {} MK = null; try { map?.remove(); } catch {} map = null; layer = null;
+  MK_STATE = ''; MK_WHY = ''; mapEl.innerHTML = ''; initMap();
+}
+async function mapSheet() {
+  const cur = mapPref(), mark = v => v === cur ? ' ✓' : '';
+  const note = cur === 'apple' && MK_STATE === 'failed' ? `Showing OpenStreetMap: Apple Maps is ${MK_WHY === 'not set up' ? 'not set up on the server yet' : MK_WHY === 'key rejected' ? 'set up, but Apple rejected its key' : 'unavailable right now'}` : '';
+  const a = await actionSheet('Map', [{ label: 'Apple Maps' + mark('apple'), value: 'apple', sub: note }, { label: 'OpenStreetMap' + mark('osm'), value: 'osm' }]);
+  if (!a || a === cur) return; LS.set('tb:map', a); switchMap();
+}
+
 function initMap() {
+  if (map || MK || MK_STATE === 'loading') return;
+  if (mapPref() === 'apple') return initAppleMap();
+  initLeaflet();
+}
+function initLeaflet() {
   if (map) return;
   if (typeof L === 'undefined') { mapEl.innerHTML = '<p class="muted" style="padding:20px">The map needs one online visit first.</p>'; return; }
   map = L.map(mapEl, { zoomControl: false, worldCopyJump: true });
@@ -486,6 +585,7 @@ function initMap() {
 }
 const pinIcon = (cls, color, label) => { const z = /idea/.test(cls) ? 24 : 28; return L.divIcon({ className: '', html: `<div class="pin ${cls}" style="${color ? 'background:' + color : ''}">${label}</div>`, iconSize: [z, z], iconAnchor: [z / 2, z / 2], popupAnchor: [0, -z / 2] }); };
 function renderMap() {
+  if (MK) return mkRender();
   if (!map) return; layer.clearLayers(); markers = {};
   TRIP.days.forEach((d, di) => {
     const pts = [], dim = mapDay >= 0 && mapDay !== di;
@@ -502,10 +602,10 @@ function renderMap() {
   });
   E.places.forEach(p => { if (p.lat == null) return; const m = L.marker([p.lat, p.lng], { icon: pinIcon('saved', '', '★'), title: p.name }); m.on('click', () => placeSheet(p.id)); m.addTo(layer); });
 }
-function fitPts(pts) { if (!map) return; if (!pts.length) return map.setView([20, 0], 2); pts.length === 1 ? map.setView(pts[0], 12) : map.fitBounds(pts, { padding: [50, 50], maxZoom: 13 }); }
+function fitPts(pts) { if (MK) return mkFit(pts); if (!map) return; if (!pts.length) return map.setView([20, 0], 2); pts.length === 1 ? map.setView(pts[0], 12) : map.fitBounds(pts, { padding: [50, 50], maxZoom: 13 }); }
 function fitAll() { fitPts([...Object.values(TRIP.places).filter(p => !p.world), ...E.places, ...Object.values(E.stops).flat()].filter(p => p.lat != null).map(p => [p.lat, p.lng])); }
 function fitDay(di) { setTimeout(() => fitPts(dayStops(di).map(posOf).filter(p => p && !p.world).map(p => [p.lat, p.lng])), 60); }
-function focusMarker(di, key) { const m = markers[di + '|' + key]; if (m && map && desktop()) map.setView(m.getLatLng(), Math.max(map.getZoom(), 13)); }
+function focusMarker(di, key) { const m = markers[di + '|' + key]; if (m && MK && desktop()) return setMapView(m.getLatLng(), 13); if (m && map && desktop()) map.setView(m.getLatLng(), Math.max(map.getZoom(), 13)); }
 function openMap(di = mapDay) {
   if (desktop()) { mapDay = di; renderMap(); return di >= 0 ? fitDay(di) : fitAll(); }
   mapDay = di;
@@ -521,14 +621,14 @@ function openMap(di = mapDay) {
     <div class="map-sheet">${sheet()}</div>`;
   document.body.appendChild(ov);
   const centerChip = () => ov.querySelector('.chips-row [aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  centerChip(); placeMap(); setTimeout(() => { map?.invalidateSize(); di >= 0 ? fitDay(di) : fitAll(); renderMap(); }, 80);
+  centerChip(); placeMap(); setTimeout(() => { map?.invalidateSize?.(); di >= 0 ? fitDay(di) : fitAll(); renderMap(); }, 80);
   ov.addEventListener('click', e => {
     if (e.target.closest('[data-mapclose]')) { ov.remove(); return; }
     if (e.target.closest('[data-mapai]')) { ov.remove(); return show('explore'); }
     if (e.target.closest('[data-mapfit]')) { mapDay = -1; renderMap(); fitAll(); ov.querySelector('.map-sheet').innerHTML = sheet(); centerChip(); return; }
-    if (e.target.closest('[data-locate]')) { navigator.geolocation?.getCurrentPosition(pos => { L.circleMarker([pos.coords.latitude, pos.coords.longitude], { radius: 8, color: '#fff', weight: 3, fillColor: '#1c7ed6', fillOpacity: 1 }).addTo(layer); map.setView([pos.coords.latitude, pos.coords.longitude], 14); }, () => toast('Location is off for TripBook')); return; }
+    if (e.target.closest('[data-locate]')) { navigator.geolocation?.getCurrentPosition(pos => { const ll = [pos.coords.latitude, pos.coords.longitude]; if (MK) MK.addAnnotation(mkPin(ll[0], ll[1], '<div style="width:18px;height:18px;border-radius:50%;background:#1c7ed6;border:3px solid #fff;box-shadow:0 1px 4px #0004"></div>')); else L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#1c7ed6', fillOpacity: 1 }).addTo(layer); setMapView(ll, 14); }, () => toast('Location is off for TripBook')); return; }
     const md2 = e.target.closest('[data-mday]'); if (md2) { mapDay = +md2.dataset.mday; renderMap(); mapDay < 0 ? fitAll() : fitDay(mapDay); ov.querySelector('.map-sheet').innerHTML = sheet(); centerChip(); hydratePhotos(ov); return; }
-    const ms = e.target.closest('[data-mapstop]'); if (ms) { const [d2, k] = ms.dataset.mapstop.split('|'); const m = markers[d2 + '|' + k]; if (m) map.setView(m.getLatLng(), 14); stopSheet(+d2, k); }
+    const ms = e.target.closest('[data-mapstop]'); if (ms) { const [d2, k] = ms.dataset.mapstop.split('|'); const m = markers[d2 + '|' + k]; if (m) setMapView(m.getLatLng(), 14); stopSheet(+d2, k); }
   });
 }
 
@@ -838,7 +938,7 @@ function vMenu() {
   const item = (attr, i, l, sub = '', cls = '') => `<button class="row-link ${cls}" ${attr}>${ic(i)}<span class="grow">${l}${sub ? `<small>${sub}</small>` : ''}</span>${ic('chev-r', 'sm')}</button>`;
   return `<section class="band"><h1 class="h-l" style="margin-bottom:8px">Trip</h1>
       ${item('data-view="people"', 'people', 'Tripmates and sharing', `${PEOPLE.length} on this trip`)}${PRIVATE ? '' : item('data-view="files"', 'clip', 'Files', `${FILES.length + TRIP.docs.length} files and tickets`)}${item('data-view="activity"', 'history', 'Activity', 'Who changed what')}
-      ${CAN_EDIT ? item('data-edittrip class="edit-only"', 'pencil', 'Rename or change dates') : ''}${item('data-appearance', 'layers', 'Appearance', { light: 'Light', dark: 'Dark', system: 'Match system' }[themePref()])}</section>
+      ${CAN_EDIT ? item('data-edittrip class="edit-only"', 'pencil', 'Rename or change dates') : ''}${item('data-appearance', 'layers', 'Appearance', { light: 'Light', dark: 'Dark', system: 'Match system' }[themePref()])}${item('data-mapsrc', 'map', 'Map', mapPref() === 'apple' ? (MK_STATE === 'failed' ? 'Apple Maps (not available, showing OpenStreetMap)' : 'Apple Maps') : 'OpenStreetMap')}</section>
     <section class="band"><h2 class="h-m" style="margin-bottom:8px">Export</h2>
       ${item('data-ics', 'calendar', 'Add to calendar')}${item('data-kml', 'map', 'Export places for Google Maps', 'A KML file for Google My Maps')}${item('data-print', 'print', 'Print itinerary')}${item('data-export', 'download', 'Back up my changes')}
       ${item('data-ideas', 'bulb', showIdeas ? 'Hide suggestions' : 'Show suggestions')}</section>
@@ -989,7 +1089,8 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-kml]')) return exportKML();
   if (t.closest('[data-print]')) return printIt();
   if (t.closest('[data-edittrip]')) return editTripSheet();
-  if (t.closest('[data-appearance]')) return appearanceSheet().then(() => view === 'menu' && render());
+  if (t.closest('[data-appearance]')) return appearanceSheet().then(() => { if (MK) MK.colorScheme = mkScheme(); if (view === 'menu') render(); });
+  if (t.closest('[data-mapsrc]')) return mapSheet().then(() => view === 'menu' && render());
   if (t.closest('[data-export]')) return saveFile(`tripbook-${ME.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify({ v: 2, by: ME, edits: E }));
   if (t.closest('[data-signout]')) return signOut();
   if (t.closest('[data-leave]') && confirm('Leave this trip? You can rejoin with an invite link.')) { try { await apiFetch(`/api/trips/${TRIP_ID}/leave`, { method: 'POST' }); go(); } catch (err) { toast(err.message); } return; }
