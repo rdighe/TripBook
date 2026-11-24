@@ -1,0 +1,238 @@
+// A trip as TripBook sees it, as plain functions over two documents:
+//   trip  the shared trip document from GET /api/trips/:id (days, places, reservations, budget, todos, docs, cover)
+//   E     this device's edits, merged with every other device's (GET/PUT /api/trips/:id/state). Same shape and
+//         same merge rules as the website (web/app.js, "merge & sync"), so the app and the website stay in step.
+// No React and no storage here: the screens (src/lib/useTrip.ts) hold the state and save it.
+
+export const DAY_HUES = ['#e8590c', '#6741d9', '#a0522d', '#0b7285', '#c2255c', '#2b8a3e', '#1c7ed6', '#5f3dc4'];
+export const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+export const emptyEdits = () => ({ stops: {}, order: {}, orderAt: {}, places: [], expenses: [], log: [], deleted: [], todoDone: {}, todoExtra: [],
+  notes: { text: '', by: '', at: 0 }, reservations: [], stopEdits: {}, hidden: [], meta: { at: 0 }, dayTitles: {} });
+
+/** Fill in what an older or partial edits document lacks. */
+export function normalizeEdits(e) {
+  const E = { ...emptyEdits(), ...(e || {}) };
+  E.dayTitles ||= {}; E.notes ||= { text: '', by: '', at: 0 }; E.meta ||= { at: 0 };
+  E.places = (E.places || []).map(p => (p.id ? p : { ...p, id: uid() }));
+  E.expenses = (E.expenses || []).map(x => (x.id ? x : { ...x, id: uid() }));
+  return E;
+}
+
+/** The trip document with its defaults, the assistant's suggestions placed in their days, and day colours. */
+export function prepareTrip(t) {
+  const T = JSON.parse(JSON.stringify(t || {}));
+  for (const k of ['days', 'reservations', 'budget', 'todos', 'docs', 'unbudgeted', 'recommendations']) T[k] ||= [];
+  T.places ||= {};
+  T.recommendations.slice().reverse().forEach(r => {
+    const d = T.days.find(x => x.date === r.date); if (!d) return;
+    d.stops.splice(r.after == null ? d.stops.length : r.after + 1, 0, { type: 'idea', status: 'claude', time: r.time, title: r.title, place: r.place, note: r.note });
+  });
+  T.days.forEach((d, i) => { d.stops ||= []; d.color = DAY_HUES[i % DAY_HUES.length]; });
+  return T;
+}
+
+/** Everyone's edits into E (in place): newest wins per item; deletions and log entries accumulate. As web/app.js mergeEdits. */
+export function mergeEdits(E, o) {
+  const del = new Set([...(E.deleted || []), ...(o.deleted || [])]);
+  const newer = (x, y) => (x.upd || x.at || 0) >= (y.upd || y.at || 0);
+  const byId = (a, b) => { const m = new Map(); [...a, ...b].forEach(x => { if (!x || !x.id || del.has(x.id)) return; const c = m.get(x.id); if (!c || newer(x, c)) m.set(x.id, x); }); return [...m.values()]; };
+  new Set([...Object.keys(E.stops), ...Object.keys(o.stops || {})]).forEach(d => { E.stops[d] = byId(E.stops[d] || [], (o.stops || {})[d] || []); });
+  Object.entries(o.order || {}).forEach(([d, ord]) => { if ((o.orderAt?.[d] || 0) > (E.orderAt[d] || 0)) { E.order[d] = ord; E.orderAt[d] = o.orderAt[d]; } });
+  E.places = byId(E.places, o.places || []); E.expenses = byId(E.expenses, o.expenses || []); E.todoExtra = byId(E.todoExtra, o.todoExtra || []); E.reservations = byId(E.reservations, o.reservations || []);
+  Object.entries(o.todoDone || {}).forEach(([k, v]) => { if (!E.todoDone[k] || (v.at || 0) > (E.todoDone[k].at || 0)) E.todoDone[k] = v; });
+  Object.entries(o.stopEdits || {}).forEach(([k, v]) => { if (!E.stopEdits[k] || (v.upd || 0) > (E.stopEdits[k].upd || 0)) E.stopEdits[k] = v; });
+  Object.entries(o.dayTitles || {}).forEach(([k, v]) => { if (!E.dayTitles[k] || (v.at || 0) > (E.dayTitles[k].at || 0)) E.dayTitles[k] = v; });
+  if ((o.notes?.at || 0) > (E.notes.at || 0)) E.notes = o.notes;
+  if ((o.meta?.at || 0) > (E.meta.at || 0)) E.meta = o.meta;
+  E.hidden = [...new Set([...(E.hidden || []), ...(o.hidden || [])])];
+  const seen = new Set(E.log.map(x => x.id)); (o.log || []).forEach(x => { if (!seen.has(x.id)) E.log.push(x); });
+  E.log.sort((a, b) => a.at - b.at); E.deleted = [...del];
+  return E;
+}
+
+/* ---------- stops ---------- */
+export const isLodgePill = s => s.type === 'lodging' && /^check (in|out)\b/i.test(s.title || '');
+export const lodgeName = s => (s.title || '').replace(/^check (in|out)\s*·\s*/i, '');
+export const posOf = (T, s) => (s.lat != null ? { lat: s.lat, lng: s.lng, name: s.addr || s.title } : T.places[s.place] || null);
+export const dayTitle = (E, d) => E.dayTitles[d.date]?.t ?? d.title ?? '';
+
+/** A day's stops in order: the trip's own (with edits, minus hidden ones) and those added by tripmates, numbered. */
+export function dayStops(T, E, di) {
+  const d = T.days[di], hid = new Set(E.hidden);
+  const base = d.stops.map((s, i) => ({ ...s, ...(E.stopEdits[`${d.date}:b${i}`] || {}), key: 'b' + i, base: true })).filter(s => !hid.has(`${d.date}:${s.key}`));
+  const list = [...base, ...(E.stops[d.date] || []).map(s => ({ ...s, key: s.id, user: true, ...(s.ai ? { status: 'claude' } : {}) }))];
+  const ord = E.order[d.date];
+  if (ord) list.sort((a, b) => { const ia = ord.indexOf(a.key), ib = ord.indexOf(b.key); return (ia < 0 ? 1e3 + list.indexOf(a) : ia) - (ib < 0 ? 1e3 + list.indexOf(b) : ib); });
+  let n = 0; list.forEach(s => { s._n = posOf(T, s) && s.status !== 'claude' && s.type !== 'note' && !isLodgePill(s) ? ++n : null; });
+  return list;
+}
+
+/* ---------- distances and travel ---------- */
+export const km = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b.lat - a.lat) * t, dLo = (b.lng - a.lng) * t; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
+export const dur = mins => (mins >= 60 ? `${Math.floor(mins / 60)} hr${mins % 60 ? ' ' + (mins % 60) + ' min' : ''}` : `${Math.max(1, mins)} min`);
+export const dist = k => (k < 10 ? `${k.toFixed(1)} km` : `${Math.round(k).toLocaleString('en-US')} km`);
+export const legKey = (a, b, mode) => `${mode}:${a.lat.toFixed(4)},${a.lng.toFixed(4)};${b.lat.toFixed(4)},${b.lng.toFixed(4)}`;
+
+/** Travel between two stops: real time and distance when LEGS has them (OpenStreetMap routing), else an estimate.
+ *  `want(a, b, mode)` is asked to fetch the real leg when it is missing. As web/app.js legOf. */
+/** @param {any} T @param {any} s @param {any} nxt @param {{ legs?: any, modes?: any, want?: (a: any, b: any, mode: string) => void }} [o] */
+export function legOf(T, s, nxt, { legs = {}, modes = {}, want } = {}) {
+  const p = posOf(T, s), q = posOf(T, nxt);
+  if (!p || !q || p.world || q.world || km(p, q) < 0.05) return null;
+  const straight = km(p, q), mode = modes[`${s.key}|${nxt.key}`] || (straight < 1.2 ? 'walk' : 'car'), L = legs[legKey(p, q, mode)];
+  if (!L && straight <= 300 && want) want(p, q, mode);
+  return { p, q, mode, straight, real: !!L, m: L ? L.m : Math.round(straight * 1.3 / (mode === 'walk' ? 4.8 : straight < 15 ? 35 : 65) * 60), km: L ? L.km : straight * 1.3, fly: straight > 300 };
+}
+
+/* ---------- reservations ---------- */
+export const RES_KINDS = { flight: ['Flights', 'airplane', 'Flight'], lodging: ['Lodging', 'bed.double.fill', 'Lodging'], car: ['Rental cars', 'car.fill', 'Rental car'],
+  transfer: ['Transfers', 'bus.fill', 'Transfer'], activity: ['Activities', 'ticket.fill', 'Activity'], food: ['Restaurants', 'fork.knife', 'Restaurant'], other: ['Other', 'ticket.fill', 'Other'] };
+export const userReservations = E => E.reservations.filter(r => !E.deleted.includes(r.id));
+export const allReservations = (T, E) => [...T.reservations, ...userReservations(E).map(r => ({ ...r, user: true }))];
+export const resWhen = r => r.when || (r.checkin ? `${r.checkin.split('·')[0].trim()} – ${(r.checkout || '').split('·')[0].trim()}` : '');
+export const resStatus = r => (r.status === 'paid' ? 'Paid' : r.status === 'points' ? 'Paid with points' : r.status === 'owed' ? 'Payment due' : '');
+
+/* ---------- checklists ---------- */
+export const PACKING = ['Passports', 'Phone chargers', 'Power adapters', 'Medication', 'Sunscreen', 'Sunglasses', 'Comfortable walking shoes', 'Rain jacket', 'Toiletries', 'Travel insurance documents', 'Headphones', 'Reusable water bottle'];
+export const todoList = (T, E, kind) => [...(kind === 'todo' ? T.todos.map((t, i) => ({ id: 'b' + i, t })) : []), ...E.todoExtra.filter(x => !E.deleted.includes(x.id) && (x.list || 'todo') === kind)];
+export const isDone = (E, id) => !!E.todoDone[id]?.v;
+
+/* ---------- edits (each returns the activity-log entry; the caller saves) ---------- */
+export function logAct(E, me, action, detail) {
+  E.log.push({ id: uid(), at: Date.now(), by: me, action, detail });
+  if (E.log.length > 800) E.log = E.log.slice(-800);
+}
+export function addStop(T, E, me, di, v, extra = {}) {
+  const date = T.days[di].date, at = Date.now();
+  (E.stops[date] ||= []).push({ id: uid(), type: extra.type || 'place', title: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, time: extra.time || '', note: extra.note || '', tags: v.tags || '', by: me, at, upd: at });
+  if (E.order[date]) E.order[date].push(E.stops[date].at(-1).id);
+  logAct(E, me, 'added', `${v.name} to ${fmtShort(date)}`);
+}
+export function setDayTitle(E, me, d, t) { t = t.trim(); E.dayTitles[d.date] = { t, at: Date.now(), by: me }; logAct(E, me, 'renamed', `${fmtShort(d.date)} to “${t}”`); }
+export function setNotes(E, me, text) { E.notes = { text, by: me, at: Date.now() }; }
+export function toggleTodo(E, me, item) {
+  const v = !isDone(E, item.id); E.todoDone[item.id] = { v, by: me, at: Date.now() };
+  logAct(E, me, v ? 'checked off' : 'reopened', item.t);
+}
+export function addTodo(E, me, t, list = 'todo') { E.todoExtra.push({ id: uid(), t, list, by: me, at: Date.now() }); logAct(E, me, list === 'packing' ? 'added to the packing list' : 'added the to-do', t); }
+export function deleteTodo(E, me, item) { E.deleted.push(item.id); logAct(E, me, 'removed the to-do', item.t); }
+export function savePlace(E, me, v) { E.places.push({ id: uid(), name: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, note: '', by: me, at: Date.now() }); logAct(E, me, 'saved', v.name); }
+export function deletePlace(E, me, p) { E.places = E.places.filter(x => x.id !== p.id); E.deleted.push(p.id); logAct(E, me, 'removed', `${p.name || 'a place'} from Places to visit`); }
+export function deleteReservation(E, me, r) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct(E, me, 'deleted the booking', r.title || ''); }
+/** Remove a stop from a day: a tripmate's stop is deleted, one of the trip's own is hidden. */
+export function deleteStop(T, E, me, di, s) {
+  const d = T.days[di];
+  if (s.user) { E.stops[d.date] = (E.stops[d.date] || []).filter(x => x.id !== s.key); E.deleted.push(s.key); } else E.hidden.push(`${d.date}:${s.key}`);
+  logAct(E, me, s.status === 'claude' ? 'hid the suggestion' : 'removed', `${s.title} from ${fmtShort(d.date)}`);
+}
+/** Move a stop within its day (the full order is stored, newest wins). */
+export function moveStop(T, E, me, di, from, to) {
+  const d = T.days[di], list = dayStops(T, E, di), keys = list.map(s => s.key);
+  const [k] = keys.splice(from, 1); keys.splice(to, 0, k);
+  E.order[d.date] = keys; E.orderAt[d.date] = Date.now();
+  logAct(E, me, 'moved', `${list[from]?.title} ${to < from ? 'earlier' : 'later'} on ${fmtShort(d.date)}`);
+}
+
+/* ---------- dates ---------- */
+const dFmt = (iso, o) => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', o);
+export const fmtShort = iso => dFmt(iso, { weekday: 'short', month: 'short', day: 'numeric' });
+export const dayLong = iso => dFmt(iso, { weekday: 'long', month: 'long', day: 'numeric' });
+export const md = iso => `${+iso.slice(5, 7)}/${+iso.slice(8, 10)}`;
+export const fmtRange = (a, b) => {
+  const sameYear = a.slice(0, 4) === b.slice(0, 4), sameMonth = sameYear && a.slice(5, 7) === b.slice(5, 7);
+  return `${dFmt(a, { month: 'short', day: 'numeric' })} – ${sameMonth ? dFmt(b, { day: 'numeric' }) : dFmt(b, { month: 'short', day: 'numeric' })}, ${b.slice(0, 4)}`;
+};
+export const daysUntil = iso => Math.ceil((new Date(iso + 'T00:00:00') - new Date(new Date().toDateString())) / 864e5);
+export const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - t) / 6e4); if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 24) return `${h} h ago`; return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+
+/* ---------- people ---------- */
+const PEOPLE_HUES = ['#3a6fd8', '#1f9d6b', '#c7851a', '#0e8fa3', '#b3418c', '#6b7f22', '#8d6a45', '#5a6b7d'];
+export const hueFor = s => PEOPLE_HUES[[...String(s || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PEOPLE_HUES.length];
+export const initials = n => String(n || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
+export const personName = m => m.name || (m.email || '').split('@')[0] || 'Tripmate';
+
+/* ---------- photos (Wikipedia via /api/photo) ---------- */
+export const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
+export const bigger = (src, w) => (src ? src.replace(/\/(\d+)px-/, `/${w}px-`) : src);
+const NO_PHOTO = new Set(['flight', 'transfer', 'car', 'note', 'info']);
+export const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
+export const photoName = (T, s) => { const p = T.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
+export const tagFrom = desc => { if (!desc) return ''; const t = desc.split(/ (in|near|on|at|of) /)[0]; return t.length > 34 ? '' : t[0].toUpperCase() + t.slice(1); };
+/** The first page from /api/photo that names the place and is within 50 km of it. As web/shell.js wikiPhoto. */
+export function pickPhoto(pages, name, near) {
+  const words = name.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the'].includes(w));
+  const pg = (pages || []).find(pg => {
+    if (!pg.src || !words.some(w => pg.title.toLowerCase().includes(w))) return false;
+    if (near && pg.lat != null) return km(near, { lat: pg.lat, lng: pg.lng }) < 50;
+    return true;
+  });
+  return pg ? { src: pg.src, title: pg.title, desc: pg.desc } : null;
+}
+/** Places on the trip worth a cover photo, in trip order. */
+export function coverCandidates(T, E) {
+  const seen = new Set(), out = [];
+  T.days.forEach((d, di) => dayStops(T, E, di).forEach(s => { if (!wantsPhoto(s)) return; const p = posOf(T, s), n = photoName(T, s); if (!p || p.world || seen.has(n)) return; seen.add(n); out.push({ name: n, near: p }); }));
+  E.places.forEach(p => { if (!seen.has(p.name) && p.lat != null) { seen.add(p.name); out.push({ name: p.name, near: p }); } });
+  return out.slice(0, 24);
+}
+
+/** Local reminders before flights, transfers, check-ins and timed plans (the phone schedules them). As web/app.js buildReminders. */
+export function buildReminders(T, E, tripId) {
+  const lead = { flight: 180, transfer: 60, car: 60, safari: 60, activity: 60, garden: 60, food: 60, lodging: 0, place: 30, idea: 30 }, out = [];
+  T.days.forEach((d, di) => dayStops(T, E, di).forEach(s => {
+    if (s.status === 'claude' || lead[s.type] == null) return;
+    const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return;
+    if (s.type === 'lodging' && !/check in/i.test(s.title)) return;
+    if (s.type === 'flight' && !/→/.test(s.title)) return;
+    const at = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || T.tz || ''}`).getTime() - lead[s.type] * 6e4;
+    if (!(at > Date.now())) return;
+    const when = s.type === 'flight' ? 'Departs in 3 hours' : s.type === 'lodging' ? 'Check-in is open' : lead[s.type] >= 60 ? 'Starts in 1 hour' : 'Coming up';
+    out.push({ id: `${tripId}:${d.date}:${s.key}`, at, title: s.title.replace(/^Check in · /, ''), body: `${when} · ${s.time}${s.note ? ' · ' + s.note.slice(0, 90) : ''}` });
+  }));
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** Shortest order for a day's untimed places between its first and last (nearest neighbour, then 2-opt). Returns the
+ *  km saved, or a reason it can't. As web/app.js optimizeDay. */
+export function optimizeDay(T, E, me, di) {
+  const d = T.days[di], list = dayStops(T, E, di).filter(s => s.status !== 'claude'), P = i => posOf(T, list[i]);
+  const idx = list.map((s, i) => (posOf(T, s) && !posOf(T, s).world && !isLodgePill(s) && !/^~?\d/.test(s.time || '') ? i : -1)).filter(i => i >= 0);
+  if (idx.length < 4) return { error: 'Add at least four places without set times to optimize this day' };
+  const first = idx[0], last = idx[idx.length - 1];
+  let route = [first], rest = idx.slice(1, -1);
+  while (rest.length) { const cur = P(route.at(-1)); rest.sort((a, b) => km(cur, P(a)) - km(cur, P(b))); route.push(rest.shift()); }
+  route.push(last);
+  const len = r => r.slice(1).reduce((t, i, k) => t + km(P(r[k]), P(i)), 0);
+  for (let improved = true, guard = 0; improved && guard < 50; guard++) {
+    improved = false;
+    for (let a = 1; a < route.length - 2; a++) for (let b = a + 1; b < route.length - 1; b++) { const r2 = [...route.slice(0, a), ...route.slice(a, b + 1).reverse(), ...route.slice(b + 1)]; if (len(r2) < len(route) - 1e-6) { route = r2; improved = true; } }
+  }
+  const before = len(idx), after = len(route);
+  if (before - after < 0.2) return { error: 'This day is already in the shortest order' };
+  const keys = list.map(s => s.key); idx.forEach((slot, k) => { keys[slot] = list[route[k]].key; });
+  E.order[d.date] = [...keys, ...dayStops(T, E, di).map(s => s.key).filter(k => !keys.includes(k))]; E.orderAt[d.date] = Date.now();
+  logAct(E, me, 'optimized the route for', `${fmtShort(d.date)} (${dist(before - after)} shorter)`);
+  return { saved: before - after };
+}
+
+/** Make the assistant's suggestion a real stop on its day, where it was suggested. As web/app.js adopt. */
+export function adoptSuggestion(T, E, me, di, key) {
+  const s = dayStops(T, E, di).find(x => x.key === key); if (!s) return;
+  const d = T.days[di];
+  if (s.user) { const u = (E.stops[d.date] || []).find(x => x.id === key); if (u) { delete u.ai; u.upd = Date.now(); u.updBy = me; } logAct(E, me, 'added', `${s.title} to ${fmtShort(d.date)}`); return; }
+  const p = posOf(T, s), id = uid(), ord = dayStops(T, E, di).map(x => x.key);
+  ord[ord.indexOf(key)] = id;
+  E.hidden.push(`${d.date}:${key}`);
+  (E.stops[d.date] ||= []).push({ id, type: 'place', title: s.title, addr: p?.name || '', lat: p?.lat ?? null, lng: p?.lng ?? null, time: s.time || '', note: s.note || '', by: me, at: Date.now(), upd: Date.now() });
+  E.order[d.date] = ord; E.orderAt[d.date] = Date.now();
+  logAct(E, me, 'added', `${s.title} to ${fmtShort(d.date)}`);
+}
+
+/** The day's route in Google Maps (driving, up to 8 stops between), or '' when it isn't a drivable day. */
+export function dayRouteUrl(T, E, di) {
+  const pts = dayStops(T, E, di).filter(s => s.status !== 'claude').map(s => posOf(T, s)).filter(p => p && !p.world).filter((p, i, a) => !i || km(p, a[i - 1]) > 0.05);
+  if (pts.length < 2 || pts.some((p, i) => i && km(p, pts[i - 1]) > 400)) return '';
+  const f = p => `${p.lat},${p.lng}`, mid = pts.slice(1, -1).slice(0, 8);
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${f(pts[0])}&destination=${f(pts.at(-1))}${mid.length ? '&waypoints=' + mid.map(f).join('%7C') : ''}`;
+}

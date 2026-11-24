@@ -3,10 +3,10 @@
     "name": "TripBook",
     "slug": "tripbook",
     "owner": "foodscape",
-    "version": "1.0",
+    "version": "1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#ffffff",
     "scheme": "tripbook",
     "ios": {
@@ -16,7 +16,8 @@
       "appleTeamId": "38WJJ8J662",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSFaceIDUsageDescription": "TripBook uses Face ID to keep your trips private."
+        "NSFaceIDUsageDescription": "TripBook uses Face ID to keep your trips private.",
+        "NSLocationWhenInUseUsageDescription": "TripBook can show where you are on the trip map."
       },
       "usesAppleSignIn": true
     },
@@ -51,7 +52,13 @@
         }
       ],
       "expo-web-browser",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      "expo-router",
+      "expo-image",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-font",
+      "@react-native-community/datetimepicker"
     ],
     "runtimeVersion": {
       "policy": "appVersion"

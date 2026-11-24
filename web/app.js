@@ -1,6 +1,10 @@
 /* TripBook trip screens (Wanderlog-style). Runs after shell.js has loaded TRIP, TRIP_ID, ROLE, MEMBERS, ME, ME_ID. */
 function startApp() {
 const PRIVATE = new URLSearchParams(location.search).get('private') === '1';
+/* Inside the native iPhone app (app/src), screens that aren't native yet show this page with ?embed=1: the app has its
+   own tab bar and navigation, so the page hides its own, and the app can open a sheet with window.tbOpen(kind, …). */
+const EMBED = NATIVE && new URLSearchParams(location.search).get('embed') === '1';
+if (EMBED) document.body.classList.add('embed');
 const CAN_EDIT = ROLE !== 'viewer';
 const store = {
   get(k, d) { try { const v = localStorage.getItem(`tb:${TRIP_ID}:` + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -1242,6 +1246,8 @@ function buildReminders() {
 const sendReminders = () => postNative({ type: 'reminders', trip: TRIP_ID, title: TRIP.title, items: buildReminders() });
 function prefetch() { if (!navigator.onLine || PRIVATE) return; TRIP.docs.forEach(d => cachedBytes(`/api/trips/${TRIP_ID}/docs/${d.id}`).catch(() => {})); }
 
+window.tbOpen = (kind, a, b) => ({ res: () => resSheet(a), stop: () => stopSheet(+a, b), place: () => placeSheet(a), addres: () => addResSheet(a || 'flight'),
+  add: () => addMenu(), map: () => openMap(a == null ? -1 : +a), cover: () => coverSheet(), view: () => show(a) })[kind]?.();
 /* ================= boot ================= */
 addEventListener('resize', () => { if (!desktop() && mapEl.parentElement?.id === 'mapcol') mapEl.remove(); placeMap(); });
 render(); if (view === 'itinerary') syncChips();

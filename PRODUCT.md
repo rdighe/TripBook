@@ -6,7 +6,7 @@
 
 ios
 
-The iOS app (Expo, `app/`) is the primary surface: a native shell around a single-file web app (`web/index.html`) rendered in a WebView. The same file also runs as a website at tripbook.rohandighe1.workers.dev, adapted from the phone design.
+The iOS app (Expo Router, `app/src/`) is the primary surface. It is being rebuilt as native screens: sign-in, the waitlist, trips, members, invites, a trip's Overview and Itinerary, the map (Apple Maps) and place search are native; Explore, Budget, More and the edit sheets still show the web screens inside the app (`app/src/components/TripWeb.tsx`, the page's `?embed=1` mode) until they are rebuilt. Trip logic shared with the website (edits, merging between devices, day stops) is in `app/src/core/trip.js` and must match `web/app.js`. The website (`web/`) runs at tripbook.rohandighe1.workers.dev and foodscape.blog/travel/tripbook.
 
 ## Users
 
