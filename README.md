@@ -24,6 +24,18 @@ A Wanderlog-style trip planner for friends and family: sign in with Google or Ap
 - `GOOGLE_CLIENT_ID` (var in `server/wrangler.toml`) and `GOOGLE_CLIENT_SECRET` (secret) come from a Google Cloud OAuth "Web application" client, with redirect URI `https://tripbook.rohandighe1.workers.dev/api/auth/google/callback`.
 - `APPLE_BUNDLE_IDS` (var): the app's bundle ID, for Sign in with Apple.
 
+**Apple Maps.** Settings (FlightView) or Menu > Map (TripBook) chooses Apple Maps, the default, or the app's own map. Apple Maps
+is MapKit JS, authorised by a token from this app's Worker (`GET /api/mapkit-token`, signed-in users only; `server/mapkit.js`,
+the same file in both apps). Until the Worker has a MapKit key, or if Apple rejects it, the app quietly uses its own map and the
+setting says why. To turn it on, in the Apple Developer account create a Maps ID and a key with MapKit JS enabled, then on each
+Worker (`cd server`):
+```sh
+wrangler secret put MAPKIT_TEAM_ID       # 10-character Team ID
+wrangler secret put MAPKIT_KEY_ID        # the key's ID
+wrangler secret put MAPKIT_PRIVATE_KEY   # paste the whole .p8 file
+```
+(or `MAPKIT_TOKEN` with a token made under Maps tokens in the developer account). No redeploy is needed after adding secrets.
+
 ## Common tasks
 
 Plaintext `trip.json` and `docs-src/` are git-ignored. **Never commit them.**
