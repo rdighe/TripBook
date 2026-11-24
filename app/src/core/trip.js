@@ -236,3 +236,125 @@ export function dayRouteUrl(T, E, di) {
   const f = p => `${p.lat},${p.lng}`, mid = pts.slice(1, -1).slice(0, 8);
   return `https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${f(pts[0])}&destination=${f(pts.at(-1))}${mid.length ? '&waypoints=' + mid.map(f).join('%7C') : ''}`;
 }
+
+/* ---------- stop edits (the stop sheet) ---------- */
+/** Save a stop's time, note and (for tripmates' stops and notes) name; a new day moves it there. As web/app.js stopSheet. */
+export function saveStop(T, E, me, di, s, { time = '', note = '', title = '', day = di }) {
+  const d = T.days[di];
+  if (day !== di) return moveToDay(T, E, me, di, s, day, { time, note, title });
+  if (s.user) {
+    const u = (E.stops[d.date] || []).find(x => x.id === s.key); if (!u) return;
+    Object.assign(u, { time, note, title: title || u.title, upd: Date.now(), updBy: me });
+    logAct(E, me, 'edited', `${u.title} on ${fmtShort(d.date)}`);
+  } else {
+    E.stopEdits[`${d.date}:${s.key}`] = { time, note, upd: Date.now(), by: me };
+    logAct(E, me, 'edited', `${s.title} on ${fmtShort(d.date)}`);
+  }
+}
+export function moveToDay(T, E, me, di, s, nd, upd = {}) {
+  const p = posOf(T, s); deleteStop(T, E, me, di, s);
+  addStop(T, E, me, nd, { name: upd.title || s.title, addr: s.addr || p?.name || '', lat: p?.lat ?? null, lng: p?.lng ?? null }, { type: s.type === 'note' ? 'note' : 'place', time: upd.time ?? s.time, note: upd.note ?? s.note });
+}
+/** A saved place onto a day (it leaves Places to visit). */
+export function placeToDay(T, E, me, p, di) {
+  E.places = E.places.filter(x => x.id !== p.id); E.deleted.push(p.id);
+  addStop(T, E, me, di, p, { note: p.note || '' });
+}
+export function savePlaceNote(E, me, v, note = '', ai = false) {
+  E.places.push({ id: uid(), name: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, note, by: me, at: Date.now(), ...(ai ? { ai: true } : {}) });
+  logAct(E, me, 'saved', `${v.name} to Places to visit`);
+}
+
+/* ---------- money ---------- */
+export const CATS = { Flights: ['airplane', '#1c7ed6'], Lodging: ['bed.double.fill', '#6741d9'], Activities: ['ticket.fill', '#f2543d'], Transport: ['car.fill', '#2b8a3e'], Food: ['fork.knife', '#e8590c'], Other: ['ellipsis', '#868e96'] };
+/** The trip's local currency and its rate per US dollar. As web/app.js LOCAL and rate. */
+export const localCur = (T, E) => E.meta.local || T.localCurrency || (T.budget.some(b => b.zar) ? 'ZAR' : 'USD');
+export const rateOf = (T, E) => +(E.meta.rate || T.defaultRate || 1);
+export const usdOf = (b, rate) => (b.usd || 0) + (b.zar || 0) / rate;
+export const fUSD = n => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const fLOC = (n, cur) => (cur === 'USD' ? '$' : cur + ' ') + n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+export const userExpenses = E => E.expenses.filter(x => !E.deleted.includes(x.id));
+export const allExpenses = (T, E) => [...T.budget, ...userExpenses(E).map(x => ({ ...x, user: true }))];
+/** Totals, categories, points, balances between tripmates and the fewest payments to settle up. As web/app.js budgetCalc. */
+export function budgetCalc(T, E, people) {
+  const rate = rateOf(T, E), items = allExpenses(T, E), sum = (a, f) => a.reduce((t, b) => t + f(b), 0), u = b => usdOf(b, rate);
+  const cats = Object.keys(CATS).map(c => [c, sum(items.filter(b => b.cat === c), u)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const pts = {}; items.filter(b => b.points).forEach(b => { pts[b.unit] = (pts[b.unit] || 0) + b.points; });
+  const bal = {}; people.forEach(p => { bal[p] = 0; });
+  items.filter(b => b.paidBy && b.split?.length).forEach(b => { const v = u(b); bal[b.paidBy] = (bal[b.paidBy] || 0) + v; b.split.forEach(n => { bal[n] = (bal[n] || 0) - v / b.split.length; }); });
+  const settle = [], cred = Object.entries(bal).filter(([, v]) => v > 0.005), debt = Object.entries(bal).filter(([, v]) => v < -0.005).map(([n, v]) => [n, -v]);
+  cred.sort((a, b) => b[1] - a[1]); debt.sort((a, b) => b[1] - a[1]);
+  while (cred.length && debt.length) { const amt = Math.min(cred[0][1], debt[0][1]); settle.push([debt[0][0], cred[0][0], amt]); cred[0][1] -= amt; debt[0][1] -= amt; if (cred[0][1] < 0.005) cred.shift(); if (debt[0][1] < 0.005) debt.shift(); }
+  return { items, rate, total: sum(items, u), paid: sum(items.filter(b => b.status === 'paid'), u), owed: sum(items.filter(b => b.status === 'owed'), u), cats, pts,
+    redeemed: sum(items, b => b.valueZar || 0), bal, settle, splitCount: items.filter(b => b.paidBy && b.split?.length).length };
+}
+/** Add or change an expense ({item, cat, amt, cur, paidBy, split}). Amounts in the local currency are kept in `zar`, as the website does. */
+export function saveExpense(E, me, v, id) {
+  const usd = v.cur === 'USD';
+  const rec = { item: v.item, cat: v.cat, usd: usd ? v.amt : undefined, zar: usd ? undefined : v.amt, status: v.paidBy ? 'paid' : 'owed', paidBy: v.paidBy || '', split: v.split, upd: Date.now() };
+  const x = id && E.expenses.find(e => e.id === id);
+  if (x) { Object.assign(x, rec); logAct(E, me, 'edited the expense', rec.item); }
+  else { E.expenses.push({ id: uid(), ...rec, by: me, at: Date.now() }); logAct(E, me, 'added the expense', `${rec.item} · ${v.cur} ${v.amt.toLocaleString()}`); }
+}
+export function deleteExpense(E, me, x) { E.expenses = E.expenses.filter(e => e.id !== x.id); E.deleted.push(x.id); logAct(E, me, 'deleted the expense', x.item || ''); }
+export function setBudgetLimit(E, me, usd) { E.meta = { ...E.meta, budget: usd || 0, at: Date.now() }; logAct(E, me, 'set the budget', usd ? fUSD(usd) : 'none'); }
+export function setCurrency(E, me, local, rate) { E.meta = { ...E.meta, ...(local ? { local } : {}), rate, at: Date.now() }; if (local) logAct(E, me, 'set the local currency to', local); }
+
+/* ---------- new reservations ---------- */
+const RES_CAT = { flight: 'Flights', lodging: 'Lodging', car: 'Transport', transfer: 'Transport', food: 'Food' };
+/** Save a reservation and, when asked, its itinerary stops (check-in and check-out for lodging, each leg for flights)
+ *  and its cost as an expense. Returns the reservation id. As web/app.js createReservation. */
+export function createReservation(T, E, me, people, d) {
+  const id = uid(), t = Date.now(), amt = +d.amt || 0, cur = d.cur || localCur(T, E), inTrip = x => x && x >= T.start && x <= T.end;
+  const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
+  const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
+  const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
+    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}) };
+  E.reservations.push(r);
+  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, by: me, at: t });
+  if (d.toDay) {
+    const stop = (date, x) => { if (inTrip(date)) (E.stops[date] ||= []).push({ id: uid(), type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: me, at: t, upd: t, ...x }); };
+    const segs = (d.segments || []).filter(g => inTrip(g.date));
+    if (d.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
+    else stop(d.date, { title: d.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
+    if (d.kind === 'lodging' && d.until) stop(d.until, { title: `Check out · ${r.title}`, time: d.untilTime || '' });
+  }
+  logAct(E, me, 'added the reservation', r.title);
+  return id;
+}
+/** A booking the assistant read from a confirmation, as createReservation's input. */
+export const fromFound = (T, E, b, geo = {}) => ({ kind: RES_KINDS[b.kind] ? b.kind : 'other', title: b.title || 'Booking', conf: b.conf, date: b.date, time: b.time, until: b.endDate, untilTime: b.endTime,
+  address: b.address, phone: b.phone, details: b.details, provider: b.provider, cancel: b.cancel, amt: b.amount, cur: b.currency === 'USD' ? 'USD' : localCur(T, E) === b.currency ? b.currency : '',
+  paid: b.paid !== false, toDay: true, segments: b.segments, ...geo });
+/** A FlightView flight as createReservation's input. */
+export const fvLabel = x => `${x.number} ${x.from} → ${x.to}`;
+export const fromFlightView = x => ({ kind: 'flight', title: fvLabel(x), conf: x.conf, date: x.date, time: x.time, until: x.arrDate !== x.date ? x.arrDate : '', untilTime: x.arrTime,
+  details: [x.airline, x.seat && `Seat ${x.seat}`, x.cabin && x.cabin[0].toUpperCase() + x.cabin.slice(1), x.terminal && `Terminal ${x.terminal}`, x.aircraft].filter(Boolean).join(' · '),
+  toDay: true, segments: [{ date: x.date, time: x.time, title: fvLabel(x) }], fv: x.id });
+
+/* ---------- exports ---------- */
+export const slug = T => (T.title || 'trip').replace(/[^\w]+/g, '-').toLowerCase();
+/** The plan as a calendar file. As web/app.js exportICS. */
+export function tripICS(T, E) {
+  const pad = s => s.replace(/[-:]/g, ''), x = s => String(s).replace(/[,;\\]/g, '\\$&').replace(/\n/g, '\\n'), res = allReservations(T, E);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TripBook//EN', `X-WR-CALNAME:${x(T.title)}`];
+  T.days.forEach((d, di) => dayStops(T, E, di).forEach(s => {
+    if (s.status === 'claude') return;
+    const m = /^~?(\d{2}):(\d{2})/.exec(s.time || ''), p = posOf(T, s), r = res.find(y => y.id === s.res);
+    const desc = [s.note, r?.conf ? 'Confirmation ' + r.conf : ''].filter(Boolean).join(' · ');
+    lines.push('BEGIN:VEVENT', `UID:${d.date}-${s.key}@tripbook`, 'DTSTAMP:20260101T000000Z', m ? `DTSTART:${pad(d.date)}T${m[1]}${m[2]}00` : `DTSTART;VALUE=DATE:${pad(d.date)}`, m ? 'DURATION:PT1H' : 'DURATION:P1D', `SUMMARY:${x(s.title)}`, desc && `DESCRIPTION:${x(desc)}`, p && `LOCATION:${x(p.name || s.addr || '')}`, 'END:VEVENT');
+  }));
+  lines.push('END:VCALENDAR');
+  return lines.filter(Boolean).join('\r\n');
+}
+/** The places as KML for Google My Maps, a folder per day. As web/app.js exportKML. */
+export function tripKML(T, E) {
+  const x = s => String(s ?? '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+  const folders = T.days.map((d, di) => `<Folder><name>${x(fmtShort(d.date))}${dayTitle(E, d) ? ' · ' + x(dayTitle(E, d)) : ''}</name>${dayStops(T, E, di).filter(s => s.status !== 'claude' && posOf(T, s) && !posOf(T, s).world).map(s => { const p = posOf(T, s); return `<Placemark><name>${x((s._n ? s._n + '. ' : '') + s.title)}</name><description>${x([s.time, s.note].filter(Boolean).join(' · '))}</description><Point><coordinates>${p.lng},${p.lat},0</coordinates></Point></Placemark>`; }).join('')}</Folder>`).join('');
+  const saved = E.places.filter(p => p.lat != null).map(p => `<Placemark><name>${x(p.name)}</name><description>${x(p.note || p.addr || '')}</description><Point><coordinates>${p.lng},${p.lat},0</coordinates></Point></Placemark>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(T.title)}</name>${folders}${saved ? `<Folder><name>Places to visit</name>${saved}</Folder>` : ''}</Document></kml>`;
+}
+export const wikiPage = title => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+export const mapsSearch = (p, name) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name || `${p.lat},${p.lng}`)}`;
+export const mapsDir = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+export const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);

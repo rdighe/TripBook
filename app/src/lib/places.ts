@@ -72,3 +72,13 @@ export async function searchPlaces(q: string, near: { lat: number; lng: number }
   const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   return js.map(x => ({ name: x.name || x.display_name.split(',')[0], addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon, tags: cap(String(x.type || '').replace(/_/g, ' ')) }));
 }
+
+/** The first OpenStreetMap match for an address or a name, or {} (best effort). */
+export async function geocode(q: string): Promise<{ lat?: number; lng?: number; addr?: string }> {
+  if (!q) return {};
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
+    const [x] = await r.json();
+    return x ? { lat: +x.lat, lng: +x.lon, addr: x.display_name.split(',').slice(1, 4).join(',').trim() } : {};
+  } catch { return {}; }
+}

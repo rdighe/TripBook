@@ -1,5 +1,5 @@
 // Overview: the cover with its title card, bookings at a glance, shared notes, places to visit, bookings by kind,
-// checklists, and tickets and files. Bookings, places and the cover still open their web sheets (src/app/trip/[id]/sheet.tsx).
+// checklists, and tickets and files.
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,22 +9,19 @@ import { RouteSketch } from '../../../../components/RouteSketch';
 import { Avatars, Button, Card, Empty, Icon, Pill, RoundButton, Section, tap } from '../../../../components/ui';
 import { PlaceThumb } from '../../../../components/Stops';
 import * as core from '../../../../core/trip';
-import { api } from '../../../../lib/api';
-import { openFile } from '../../../../lib/native';
-import { kv } from '../../../../lib/storage';
+import * as nav from '../../../../lib/nav';
+import { attachFile, FileItems } from '../../../../components/Files';
+import { useFiles } from '../../../../lib/useFiles';
 import { type, useColors } from '../../../../lib/theme';
 import { useTrip, useTripId } from '../../../../lib/useTrip';
 
-const sheet = (id: string, open: string, a?: string, b?: string) => router.push({ pathname: '/trip/[id]/sheet', params: { id, open, ...(a != null ? { a } : {}), ...(b != null ? { b } : {}) } });
 
 export default function Overview() {
   const id = useTripId(), c = useColors(), insets = useSafeAreaInsets();
   const t = useTrip(id), { T, E, me, canEdit, members } = t;
   const scroll = useRef<any>(null), secY = useRef<Record<string, number>>({});
-  const [files, setFiles] = useState<any[]>(() => kv.get(`tb:c:files:${id}`, []));
+  const { files, reload: loadFiles } = useFiles(id);
   const [refreshing, setRefreshing] = useState(false), [scrolled, setScrolled] = useState(false);
-  const loadFiles = useCallback(async () => { try { const r = await api(`/api/trips/${id}/files`); setFiles(r.files); kv.set(`tb:c:files:${id}`, r.files); } catch {} }, [id]);
-  useEffect(() => { loadFiles(); }, [loadFiles]);
   useFocusEffect(useCallback(() => { t.store.pull(); loadFiles(); }, [t.store, loadFiles]));
 
   if (!T) return <View style={{ flex: 1, backgroundColor: c.ground, padding: 24, paddingTop: insets.top + 60 }}>{t.error ? <Empty title="This trip can’t be opened" text={t.error} /> : <Text style={{ color: c.ink3 }}>Opening the trip…</Text>}</View>;
@@ -33,15 +30,14 @@ export default function Overview() {
   const fileCount = files.length + T.docs.length;
   const icons: [string, string, string][] = [['flight', 'airplane', 'Flight'], ['lodging', 'bed.double.fill', 'Lodging'], ['car', 'car.fill', 'Rental car'], ['transfer', 'bus.fill', 'Transfer'], ['files', 'paperclip', 'Attachment'], ['food', 'fork.knife', 'Restaurant'], ['other', 'ellipsis', 'Other']];
   const count = (k: string) => (k === 'files' ? fileCount : k === 'other' ? all.filter(r => r.kind === 'other' || r.kind === 'activity').length : all.filter(r => r.kind === k).length);
-  const jump = (k: string) => { const y = secY.current[k === 'files' ? 'files' : `res-${k === 'other' ? 'activity' : k}`]; if (y != null) scroll.current?.scrollTo({ y: y - insets.top - 50, animated: true }); else if (canEdit && k !== 'files') sheet(id, 'addres', k === 'other' ? 'activity' : k); };
+  const jump = (k: string) => { const y = secY.current[k === 'files' ? 'files' : `res-${k === 'other' ? 'activity' : k}`]; if (y != null) scroll.current?.scrollTo({ y: y - insets.top - 50, animated: true }); else if (canEdit && k !== 'files') nav.addRes(id, k === 'other' ? 'activity' : k); };
   const at = (k: string) => (e: any) => { secY.current[k] = e.nativeEvent.layout.y; };
 
   const tripMenu = () => {
     tap();
-    const opts = ['Tripmates and sharing', 'Change cover photo', 'Activity', 'Files', 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: T.title, options: opts, cancelButtonIndex: opts.length - 1 }, i => {
-      if (i === 0) sheet(id, 'view', 'people'); if (i === 1) sheet(id, 'cover'); if (i === 2) sheet(id, 'view', 'activity'); if (i === 3) sheet(id, 'view', 'files');
-    });
+    const opts: [string, () => void][] = [['Tripmates and sharing', () => nav.openPeople(id)], ...(canEdit ? [['Change cover photo', () => nav.openCover(id)], ['Rename or change dates', () => nav.openDetails(id)]] as [string, () => void][] : []),
+      ['Activity', () => nav.openActivity(id)], ['Files', () => nav.openFiles(id)]];
+    ActionSheetIOS.showActionSheetWithOptions({ title: T.title, options: [...opts.map(o => o[0]), 'Cancel'], cancelButtonIndex: opts.length }, i => opts[i]?.[1]());
   };
 
   return (
@@ -59,8 +55,8 @@ export default function Overview() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
               <Icon name="calendar" size={15} color={c.ink2} /><Text style={[type.sub, { color: c.ink2, fontWeight: '600' }]}>{core.md(T.start)} – {core.md(T.end)}</Text>
             </View>
-            <Pressable onPress={() => sheet(id, 'view', 'people')} accessibilityLabel="Tripmates"><Avatars people={members} ring={c.paper} size={28} /></Pressable>
-            <Button small kind="black" title="Share" onPress={() => sheet(id, 'view', 'people')} />
+            <Pressable onPress={() => nav.openPeople(id)} accessibilityLabel="Tripmates"><Avatars people={members} ring={c.paper} size={28} /></Pressable>
+            <Button small kind="black" title="Share" onPress={() => nav.openPeople(id)} />
           </View>
         </View>
 
@@ -79,7 +75,7 @@ export default function Overview() {
         <Section id="places" title="Places to visit" right={canEdit ? <RoundButton icon="plus" size={34} label="Add a place" onPress={() => router.push({ pathname: '/trip/[id]/add', params: { id, to: 'places' } })} /> : null}>
           <View style={{ gap: 10 }}>
             {E.places.length ? E.places.map((p: any) => (
-              <Card key={p.id} style={st.place} onPress={() => sheet(id, 'place', p.id)}
+              <Card key={p.id} style={st.place} onPress={() => nav.openPlace(id, p.id)}
                 onLongPress={canEdit ? () => Alert.alert(p.name, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Remove from Places to visit', style: 'destructive', onPress: () => t.edit(E => core.deletePlace(E, me, p)) }]) : undefined}>
                 <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -96,8 +92,8 @@ export default function Overview() {
 
         {kinds.map(k => (
           <View key={k} onLayout={at('res-' + k)}>
-            <Section id={'res-' + k} title={core.RES_KINDS[k][0]} right={canEdit ? <RoundButton icon="plus" size={34} label={`Add ${core.RES_KINDS[k][2]}`} onPress={() => sheet(id, 'addres', k)} /> : null}>
-              <View style={{ gap: 10 }}>{all.filter(r => r.kind === k).map(r => <ResCard key={r.id} r={r} onPress={() => sheet(id, 'res', r.id)} />)}</View>
+            <Section id={'res-' + k} title={core.RES_KINDS[k][0]} right={canEdit ? <RoundButton icon="plus" size={34} label={`Add ${core.RES_KINDS[k][2]}`} onPress={() => nav.addRes(id, k)} /> : null}>
+              <View style={{ gap: 10 }}>{all.filter(r => r.kind === k).map(r => <ResCard key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}</View>
             </Section>
           </View>
         ))}
@@ -105,12 +101,10 @@ export default function Overview() {
         <Section id="checklist" title="Checklists"><Checklists t={t} /></Section>
 
         <View onLayout={at('files')}>
-          <Section id="files" title="Tickets and files" right={canEdit ? <RoundButton icon="plus" size={34} label="Add a file" onPress={() => sheet(id, 'view', 'files')} /> : null}>
-            <Card style={{ paddingVertical: 4 }}>
-              {T.docs.map((d: any) => <FileRow key={d.id} icon="ticket" title={d.title} onPress={() => openFile(`/api/trips/${id}/docs/${d.id}`, (d.title || d.id) + '.pdf', 'application/pdf').catch(e => Alert.alert(e.message))} />)}
-              {files.map(f => <FileRow key={f.id} icon="paperclip" title={f.name} sub={`${f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB'} · ${f.by || ''} · ${core.ago(f.created)}`}
-                onPress={() => openFile(`/api/trips/${id}/files/${f.id}`, f.name, f.type).catch(e => Alert.alert(e.message))} />)}
-              {!fileCount ? <Text style={[type.sub, { color: c.ink2, padding: 10 }]}>No files yet.</Text> : null}
+          <Section id="files" title="Tickets and files" right={canEdit ? <RoundButton icon="plus" size={34} label="Add a file" onPress={() => attachFile(id, '')} /> : null}>
+            <Card style={{ padding: 0, overflow: 'hidden' }}>
+              <FileItems tripId={id} docs={T.docs} files={files} canEdit={false} last />
+              {!fileCount ? <Text style={[type.sub, { color: c.ink2, padding: 16 }]}>No files yet.</Text> : null}
             </Card>
             <Text style={[type.foot, { color: c.ink3, marginTop: 10, marginHorizontal: 4 }]}>Boarding passes, vouchers and screenshots are shared with your tripmates and kept for offline use.</Text>
           </Section>
@@ -132,7 +126,7 @@ export function Fabs({ id, canEdit, bottom, day }: { id: string; canEdit: boolea
     <View style={[st.fabs, { bottom }]} pointerEvents="box-none">
       <RoundButton icon="sparkles" tone="ai" size={52} label="Ask TripBook assistant" onPress={() => router.push(`/trip/${id}/explore`)} />
       <RoundButton icon="map.fill" size={52} label="Open the map" onPress={() => router.push({ pathname: '/trip/[id]/map', params: { id, ...(day != null ? { day: String(day) } : {}) } })} />
-      {canEdit ? <RoundButton icon="plus" tone="black" size={52} label="Add to the trip" onPress={() => sheet(id, 'add')} /> : null}
+      {canEdit ? <RoundButton icon="plus" tone="black" size={52} label="Add to the trip" onPress={() => nav.addMenu(id, day ?? 0)} /> : null}
     </View>
   );
 }
@@ -204,16 +198,6 @@ function Checklists({ t }: { t: ReturnType<typeof useTrip> }) {
   );
 }
 
-function FileRow({ icon, title, sub, onPress }: { icon: string; title: string; sub?: string; onPress: () => void }) {
-  const c = useColors();
-  return (
-    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.fileRow, { opacity: pressed ? 0.6 : 1 }]}>
-      <Icon name={icon} size={19} color={c.ink2} />
-      <View style={{ flex: 1, minWidth: 0 }}><Text style={[type.s, { color: c.ink }]} numberOfLines={1}>{title}</Text>{sub ? <Text style={[type.foot, { color: c.ink3 }]} numberOfLines={1}>{sub}</Text> : null}</View>
-      <Icon name="chevron.right" size={13} color={c.ink3} />
-    </Pressable>
-  );
-}
 
 const st = StyleSheet.create({
   cover: { overflow: 'hidden' },
@@ -233,7 +217,6 @@ const st = StyleSheet.create({
   segBtn: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 10 },
   todo: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth },
   field: { height: 46, borderRadius: 14, paddingHorizontal: 14, fontSize: 16, borderWidth: StyleSheet.hairlineWidth },
-  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 6, paddingVertical: 12 },
   topBtns: { position: 'absolute', left: 14, right: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   compact: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 16, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22, overflow: 'hidden' },
   fabs: { position: 'absolute', right: 16, gap: 12 },

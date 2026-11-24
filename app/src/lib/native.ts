@@ -68,3 +68,43 @@ export async function writeTemp(name: string, text: string) {
   await FS.writeAsStringAsync(uri, text);
   return uri;
 }
+
+/* ---------- picking and uploading files ---------- */
+export type Picked = { uri: string; name: string; mime: string; size: number };
+/** Let the person choose a file (Files) or a photo or screenshot (Photos). null if they cancel. */
+export async function pickFile(from: 'files' | 'photos', types: string[] = ['*/*']): Promise<Picked | null> {
+  if (from === 'photos') {
+    const ImagePicker = await import('expo-image-picker');
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85, allowsMultipleSelection: false });
+    const a = r.canceled ? null : r.assets?.[0]; if (!a) return null;
+    return { uri: a.uri, name: a.fileName || `Photo ${new Date().toISOString().slice(0, 10)}.jpg`, mime: a.mimeType || 'image/jpeg', size: a.fileSize || 0 };
+  }
+  const DocumentPicker = await import('expo-document-picker');
+  const r = await DocumentPicker.getDocumentAsync({ type: types, copyToCacheDirectory: true, multiple: false });
+  const a = r.canceled ? null : r.assets?.[0]; if (!a) return null;
+  return { uri: a.uri, name: a.name, mime: a.mimeType || 'application/octet-stream', size: a.size || 0 };
+}
+async function postFile(path: string, f: Picked) {
+  const r = await FS.uploadAsync(SERVER + path, f.uri, { httpMethod: 'POST', uploadType: FS.FileSystemUploadType.BINARY_CONTENT, headers: { Authorization: authHeader(), 'Content-Type': f.mime } });
+  let body: any = {}; try { body = JSON.parse(r.body); } catch {}
+  if (r.status < 200 || r.status >= 300) throw new Error(body.error || 'Upload failed');
+  return body;
+}
+/** Attach a file to the trip, optionally to a booking (its id) or a stop (stop:<date>:<key>). */
+export async function uploadTripFile(tripId: string, f: Picked, res = '') {
+  if (f.size > 20e6) throw new Error(`${f.name} is over 20 MB`);
+  return postFile(`/api/trips/${tripId}/files?name=${encodeURIComponent(f.name)}&res=${encodeURIComponent(res)}`, f);
+}
+/** Read a booking confirmation (PDF, saved email or screenshot) with the assistant; returns the bookings it found. */
+export async function readConfirmation(tripId: string, f: Picked): Promise<any[]> {
+  if (f.size > 15e6) throw new Error(`${f.name} is over 15 MB`);
+  const mime = /\.eml$/i.test(f.name) ? 'message/rfc822' : f.mime;
+  const j = await postFile(`/api/trips/${tripId}/extract?name=${encodeURIComponent(f.name)}`, { ...f, mime });
+  if (!j.bookings?.length) throw new Error('No booking details found in that file');
+  return j.bookings;
+}
+/** Hand a generated file (calendar, KML, backup) to the share sheet. */
+export async function shareText(name: string, mime: string, text: string) {
+  const uri = await writeTemp(name, text);
+  await Sharing.shareAsync(uri, { mimeType: mime, dialogTitle: name, UTI: mime === 'text/calendar' ? 'public.calendar-event' : undefined });
+}

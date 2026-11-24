@@ -40,3 +40,7 @@ yarn-error.*
 /ios
 /android
 
+
+# Local EAS builds
+build-*.ipa
+build.log

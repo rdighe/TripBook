@@ -44,7 +44,7 @@ export function Card({ children, style, onPress, onLongPress }: { children: Reac
 export function Section({ id, title, right, children }: { id: string; title: string; right?: ReactNode; children: ReactNode }) {
   const c = useColors();
   const [open, setOpen] = useState(() => !kv.get<string[]>('tb:closedSecs', []).includes(id));
-  const toggle = () => { tap(); const all = new Set(kv.get<string[]>('tb:closedSecs', [])); open ? all.add(id) : all.delete(id); kv.set('tb:closedSecs', [...all]); setOpen(!open); };
+  const toggle = () => { tap(); const all = new Set(kv.get<string[]>('tb:closedSecs', [])); if (open) all.add(id); else all.delete(id); kv.set('tb:closedSecs', [...all]); setOpen(!open); };
   return (
     <View style={s.section}>
       <View style={s.secHead}>

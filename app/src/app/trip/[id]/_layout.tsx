@@ -1,4 +1,5 @@
-// A trip: its tabs, plus the full-screen map, place search and web-backed sheets on top.
+// A trip: its tabs, plus the full-screen map, place search and its sheets (bookings, stops, places, expenses,
+// tripmates, activity, files, cover, details) on top.
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 import { buildReminders } from '../../../core/trip';
@@ -19,7 +20,7 @@ export default function TripLayout() {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="map" options={{ presentation: 'fullScreenModal', animation: 'fade_from_bottom' }} />
       <Stack.Screen name="add" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.7, 1], sheetGrabberVisible: true }} />
-      <Stack.Screen name="sheet" options={{ presentation: 'modal' }} />
+      {['res', 'add-res', 'stop', 'place', 'expense', 'people', 'activity', 'files', 'cover', 'details'].map(n => <Stack.Screen key={n} name={n} options={{ presentation: 'pageSheet' }} />)}
     </Stack>
     </TripId.Provider>
   );

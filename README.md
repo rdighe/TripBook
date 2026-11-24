@@ -11,8 +11,8 @@ A Wanderlog-style trip planner for friends and family: sign in with Google or Ap
 |---|---|
 | `web/` | The app UI: a single `index.html` (sign-in, My trips, the trip planner), plus a service worker, manifest and icons. |
 | `server/` | One Cloudflare Worker: Google/Apple sign-in (`auth.js`, same flow as WineTracker), the trips API (`api.js`), the website (from Workers KV), and the legacy sync (`legacy.js`). Data lives in D1 (`schema.sql`). |
-| `app/` | The Expo iOS app: a native shell around the bundled web app. It adds native Google/Apple sign-in, Face ID, reminders, PDF viewing and the share sheet. |
-| `tools/build.mjs` | Inlines Leaflet into `index.html` and writes `dist/` (website) and `app/web/bundle.js` (iOS app). |
+| `app/` | The Expo iOS app, fully native (Expo Router, `app/src/`): every screen of the trip planner, with Google/Apple sign-in, Face ID, Apple Maps, reminders, file uploads and the share sheet. Trip logic shared with the website is in `app/src/core/trip.js`. |
+| `tools/build.mjs` | Inlines Leaflet into `index.html` and writes `dist/` (the website). |
 | `tools/deploy-web.mjs` | Uploads `dist/` to the website. |
 | `tools/import-trip.mjs` | Imports a trip from `trips/<name>/trip.json` into someone's account (with its PDFs). |
 | `tools/trip.mjs` | Encrypts and decrypts the trip files kept in `trips/`. Plaintext `trip.json` and `docs-src/` are git-ignored. |
@@ -54,7 +54,6 @@ npm run deploy:server    # when anything in server/ changes (and apply schema.sq
 
 **Publish to the iPhone app**
 ```sh
-npm run build                 # refresh app/web/bundle.js
 cd app && npx eas-cli update --channel production -m "what changed"   # over-the-air, no new build needed
 npx eas-cli build -p ios --auto-submit                                # new binary to TestFlight
 ```

@@ -58,7 +58,15 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-font",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TripBook attaches the photos and screenshots you choose, like boarding passes, to your trip.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "runtimeVersion": {
       "policy": "appVersion"

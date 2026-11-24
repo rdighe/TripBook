@@ -1,5 +1,5 @@
 // Itinerary: day chips, then each day with its heading and subheading, total travel, and its stops joined by travel
-// legs. Tap a stop to edit it (still the web sheet); hold one to move or remove it.
+// legs. Tap a stop to open it; hold one to move or remove it.
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -12,8 +12,8 @@ import { kv } from '../../../../lib/storage';
 import { type, useColors } from '../../../../lib/theme';
 import { useTrip, useTripId } from '../../../../lib/useTrip';
 import { Fabs } from './index';
+import * as nav from '../../../../lib/nav';
 
-const sheet = (id: string, open: string, a?: string, b?: string) => router.push({ pathname: '/trip/[id]/sheet', params: { id, view: 'itinerary', open, ...(a != null ? { a } : {}), ...(b != null ? { b } : {}) } });
 
 export default function Itinerary() {
   const id = useTripId(), c = useColors(), insets = useSafeAreaInsets();
@@ -21,7 +21,7 @@ export default function Itinerary() {
   const legsV = useLegsVersion();
   const [ideas, setIdeas] = useState(() => kv.get(`tb:${id}:ideas`, true)), [chip, setChip] = useState(0), [modesV, setModesV] = useState(0);
   const scroll = useRef<any>(null), chips = useRef<any>(null), dayY = useRef<number[]>([]), chipX = useRef<number[]>([]), jumping = useRef(0);
-  useFocusEffect(useCallback(() => { t.store.pull(); }, [t.store]));
+  useFocusEffect(useCallback(() => { t.store.pull(); setIdeas(kv.get(`tb:${id}:ideas`, true)); }, [t.store, id]));
 
   const days = useMemo(() => {
     if (!T) return [];
@@ -65,7 +65,7 @@ export default function Itinerary() {
         const to = all.findIndex((x: any) => x.key === other.key);
         t.edit(E => core.moveStop(T, E, me, di, from, to));
       }
-      if (o === 'Edit') sheet(id, 'stop', String(di), s.key);
+      if (o === 'Edit') nav.openStop(id, di, s.key);
       if (o === 'Hide suggestion' || o === 'Remove from this day') t.edit(E => core.deleteStop(T, E, me, di, s));
     });
   };
@@ -125,7 +125,7 @@ export default function Itinerary() {
             {list.length ? list.map((s: any, i: number) => (
               <View key={s.key}>
                 <StopCard T={T} s={s} d={d} res={s.res ? resById.get(s.res) : undefined} me={me} shared={shared} canEdit={canEdit}
-                  onPress={() => sheet(id, 'stop', String(di), s.key)} onLongPress={() => stopMenu(di, s, i, list.length)}
+                  onPress={() => nav.openStop(id, di, s.key)} onLongPress={() => stopMenu(di, s, i, list.length)}
                   onAdopt={() => t.edit(E => core.adoptSuggestion(T, E, me, di, s.key))} />
                 {i < list.length - 1 ? <Leg L={legs[i]} onToggle={() => { const nx = list.slice(i + 1).find((x: any) => ideas || x.status !== 'claude'); setLegMode(id, `${s.key}|${nx.key}`, legs[i].mode === 'walk' ? 'car' : 'walk'); setModesV(v => v + 1); }} /> : null}
               </View>
