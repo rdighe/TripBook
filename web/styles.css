@@ -101,6 +101,13 @@ select.field { appearance: none; }
 .form-row { display: grid; gap: 6px; margin-bottom: 14px; }
 .form-row > span { font-size: 13px; font-weight: 600; color: var(--ink-2); padding-left: 4px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-grid > * { min-width: 0; }
+/* iOS gives date and time inputs a fixed natural width that won't shrink into a half-width column (they spill over the
+   field beside them), centres their text and ignores min-height when empty. */
+input.field[type="date"], input.field[type="time"], input.field[type="datetime-local"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; line-height: 24px; text-align: left; }
+input.field::-webkit-date-and-time-value { text-align: left; margin: 0; }
+/* A search box inside a form row is a field, not a label. */
+.form-row > span.search { padding-left: 0; font-size: inherit; font-weight: inherit; color: inherit; }
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .check input { width: 20px; height: 20px; accent-color: var(--blue); flex: none; }
 
@@ -307,6 +314,8 @@ select.field { appearance: none; }
 .add-row .field { min-height: 46px; border-radius: 14px; font-size: 16px; }
 .add-row .search > .ic { top: 13px; width: 20px; height: 20px; }
 .add-row .search .field { padding-left: 42px; }
+/* Phones: the floating buttons sit over the right edge, so the row's own buttons stop short of them. */
+@media (max-width: 999px) { .add-row:has([data-addnote]) { margin-right: 62px; } }
 .empty-day { color: var(--ink-3); font-size: 14px; padding: 4px 2px 0 20px; }
 
 /* floating buttons */
@@ -442,8 +451,18 @@ body.readonly .edit-only { display: none !important; }
 .swipe > .lodge { margin-bottom: 0; }
 .swipe:has(> .lodge) { margin-bottom: 14px; }
 .swipe + .swipe > .exp { border-top: 1px solid var(--line); }
-.swipe-del { position: absolute; z-index: 0; top: 0; bottom: 0; right: 0; width: 104px; border-radius: 22px; background: #E5383B; color: #fff; font-weight: 700; font-size: 14px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 0; transition: opacity .15s; }
-.swipe > .lodge ~ .swipe-del, .swipe:has(> .lodge) .swipe-del { border-radius: 18px; }
-.swipe:has(> .exp) .swipe-del { top: 6px; bottom: 6px; border-radius: 14px; }
-.swipe.swiping .swipe-del, .swipe.open .swipe-del { opacity: 1; }
+.swipe-del { --r: 22px; position: absolute; z-index: 0; top: 0; bottom: 0; right: 0; width: 96px; border-radius: var(--r); background: #E5383B; color: #fff; font-weight: 700; font-size: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
+  /* Uncovered from its left edge as the card slides (--rev, set while dragging, less an 8px gap), the way iOS does it.
+     The cards are glass, so any part of the button under one would show through it. */
+  clip-path: inset(0 0 0 max(0px, calc(100% - var(--rev, 0px) + 8px)) round var(--r)); transition: clip-path .25s cubic-bezier(.2, .9, .25, 1); }
+.swipe.swiping .swipe-del { transition: none; }
+.swipe > .lodge ~ .swipe-del, .swipe:has(> .lodge) .swipe-del { --r: 18px; }
+.swipe:has(> .exp) .swipe-del { top: 6px; bottom: 6px; --r: 14px; }
+
+/* Import from FlightView (Add reservation) */
+.fv-list { display: grid; gap: 2px; max-height: 260px; overflow-y: auto; border-radius: 14px; background: var(--fill); padding: 4px; }
+.fv-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; }
+.fv-row input { width: 20px; height: 20px; flex: none; accent-color: var(--coral); }
+.fv-row b { display: block; font-weight: 650; font-size: 15px; }
+.fv-row small { display: block; color: var(--ink-2); font-size: 13px; }

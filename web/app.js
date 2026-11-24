@@ -666,7 +666,7 @@ function createReservation(d) {
   const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
   const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
   const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
-    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t };
+    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}) };
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: t });
   if (d.toDay) {
@@ -726,8 +726,18 @@ function addResSheet(kind = 'flight', imported = null) {
           : found ? `<div class="import-row">${ic('sparkle')}<span><b>Filled in from ${esc(file?.name || 'your file')}</b><small>Check the details before adding. The file is attached to the reservation.</small></span></div>
             ${found.length > 1 ? `<div class="chips-row">${found.map((b, i) => `<button type="button" class="chip" data-pickfound="${i}" aria-pressed="${i === pick}">${esc(b.title || 'Booking ' + (i + 1))}</button>`).join('')}</div>
               <button type="button" class="btn sm black" data-addall>${ic('plus', 'sm')}Add all ${found.length}</button>` : ''}`
-          : `<button type="button" class="import-row btn-like" data-import>${ic('clip')}<span><b>Fill in from a confirmation</b><small>Upload a PDF, a saved email (.eml) or a screenshot</small></span></button>`;
+          : fv ? fvList()
+          : `<button type="button" class="import-row btn-like" data-import>${ic('clip')}<span><b>Fill in from a confirmation</b><small>Upload a PDF, a saved email (.eml) or a screenshot</small></span></button>
+            <button type="button" class="import-row btn-like" data-fvimport>${ic('plane')}<span><b>Import from FlightView</b><small>Your flights in FlightView during this trip</small></span></button>`;
       };
+      // Import from FlightView: the person's flights there during the trip, ticked unless already added here.
+      let fv = null;
+      const had = new Set(allReservations().map(r => r.fv).filter(Boolean));
+      const fvLabel = x => `${x.number} ${x.from} → ${x.to}`;
+      const fvList = () => !fv.length ? `<div class="import-row">${ic('plane')}<span><b>No FlightView flights during this trip</b><small>Flights you add in FlightView between ${esc(fmtShort(TRIP.start))} and ${esc(fmtShort(TRIP.end))} show up here.</small></span></div>`
+        : `<div class="fv-list">${fv.map((x, i) => `<label class="fv-row"><input type="checkbox" data-fvpick="${i}" ${had.has(x.id) ? '' : 'checked'}>
+            <span><b>${esc(fvLabel(x))}</b><small>${esc([fmtShort(x.date), x.time, x.airline, x.seat && 'Seat ' + x.seat].filter(Boolean).join(' · '))}${had.has(x.id) ? ' · already added' : ''}</small></span></label>`).join('')}</div>
+          <button type="button" class="btn sm black" data-fvadd>${ic('plus', 'sm')}Add selected flights</button>`;
       const fill = b => {
         f.kind.value = RES_KINDS[b.kind] ? b.kind : 'other'; f.title.value = b.title || ''; f.conf.value = b.conf || '';
         f.date.value = b.date || ''; f.time.value = b.time || ''; f.until.value = b.endDate || ''; f.untilTime.value = b.endTime || '';
@@ -741,6 +751,26 @@ function addResSheet(kind = 'flight', imported = null) {
         details: b.details, provider: b.provider, cancel: b.cancel, amt: b.amount, cur: b.currency === 'USD' ? 'USD' : LOCAL === b.currency ? LOCAL : '', paid: b.paid !== false, toDay: true, segments: b.segments, ...(await geocode(b)) });
       drawBox(); if (found) fill(found[0]);
       box.addEventListener('click', async e => {
+        if (e.target.closest('[data-fvimport]')) {
+          drawBox('Getting your FlightView flights…');
+          try {
+            const r = await fetch(`${API}/api/trips/${TRIP_ID}/flightview`, { headers: { Authorization: authHeader() } });
+            const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Couldn't reach FlightView");
+            fv = j.flights || [];
+          } catch (err) { toast(err.message); fv = null; }
+          drawBox(); return;
+        }
+        if (e.target.closest('[data-fvadd]')) {
+          const picked = [...box.querySelectorAll('[data-fvpick]:checked')].map(c => fv[+c.dataset.fvpick]);
+          if (!picked.length) return toast('Choose at least one flight');
+          for (const x of picked) {
+            const title = fvLabel(x);
+            createReservation({ kind: 'flight', title, conf: x.conf, date: x.date, time: x.time, until: x.arrDate !== x.date ? x.arrDate : '', untilTime: x.arrTime,
+              details: [x.airline, x.seat && `Seat ${x.seat}`, x.cabin && x.cabin[0].toUpperCase() + x.cabin.slice(1), x.terminal && `Terminal ${x.terminal}`, x.aircraft].filter(Boolean).join(' · '),
+              toDay: true, segments: [{ date: x.date, time: x.time, title }], fv: x.id });
+          }
+          api.close(); refreshAll(); toast(`Added ${picked.length} ${picked.length === 1 ? 'flight' : 'flights'} from FlightView`); return;
+        }
         if (e.target.closest('[data-import]')) {
           const fl = await pickConfirmation(); if (!fl) return; drawBox(`Reading ${fl.name}…`);
           try { found = await readConfirmation(fl); file = fl; pick = 0; fill(found[0]); } catch (err) { toast(err.message); found = null; }
@@ -1008,7 +1038,7 @@ function swipeDelete(key) {
 const SWIPE_W = 96;
 let sw = null, openSw = null, swallowClick = false;
 const swCard = w => w.lastElementChild;
-function closeSwipe(w = openSw) { if (!w) return; w.classList.remove('open'); swCard(w).style.transform = ''; if (openSw === w) openSw = null; }
+function closeSwipe(w = openSw) { if (!w) return; w.classList.remove('open'); swCard(w).style.transform = ''; w.style.removeProperty('--rev'); if (openSw === w) openSw = null; }
 main.addEventListener('pointerdown', e => {
   const w = e.target.closest('.swipe');
   if (openSw && openSw !== w) { closeSwipe(); swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); }
@@ -1024,12 +1054,12 @@ main.addEventListener('pointermove', e => {
     sw.drag = true; sw.w.classList.add('swiping'); try { sw.w.setPointerCapture(e.pointerId); } catch {}
   }
   sw.dx = Math.max(-SWIPE_W * 1.5, Math.min(0, sw.base + mx));
-  swCard(sw.w).style.transform = `translateX(${sw.dx}px)`;
+  swCard(sw.w).style.transform = `translateX(${sw.dx}px)`; sw.w.style.setProperty('--rev', `${-sw.dx}px`);
 });
 const endSwipe = () => {
   if (!sw) return; const { w, drag, dx } = sw; sw = null; if (!drag) return;
   swallowClick = true; setTimeout(() => { swallowClick = false; }, 500); w.classList.remove('swiping');
-  if (dx < -SWIPE_W / 2) { w.classList.add('open'); swCard(w).style.transform = `translateX(${-SWIPE_W - 8}px)`; openSw = w; }
+  if (dx < -SWIPE_W / 2) { w.classList.add('open'); swCard(w).style.transform = `translateX(${-SWIPE_W - 8}px)`; w.style.setProperty('--rev', `${SWIPE_W + 8}px`); openSw = w; }
   else closeSwipe(w);
 };
 main.addEventListener('pointerup', endSwipe); main.addEventListener('pointercancel', endSwipe);

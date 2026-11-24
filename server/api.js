@@ -264,6 +264,7 @@ export async function handleApi(req, env, url) {
   }
 
   if (sub === 'assist' && M === 'POST') return assist(env, tripId, me, await body());
+  if (sub === 'flightview' && M === 'GET') { if (!can('editor')) return err(403, 'Viewers cannot add reservations'); return flightviewFlights(env, req, tripId); }
   if (sub === 'extract' && M === 'POST') { if (!can('editor')) return err(403, 'Viewers cannot add reservations'); return extract(env, tripId, req, url); }
 
   return err(404, 'Not found');
@@ -435,4 +436,34 @@ async function extract(env, tripId, req, url) {
     date: okDate(b.date), endDate: okDate(b.endDate), time: okTime(b.time), endTime: okTime(b.endTime), amount: typeof b.amount === 'number' && b.amount > 0 ? b.amount : null,
     segments: (b.segments || []).slice(0, 8).map(g => ({ title: clean(g.title) || '', date: okDate(g.date), time: okTime(g.time), note: clean(g.note) || '' })) }));
   return json({ bookings });
+}
+
+/* "Import from FlightView": the signed-in person's FlightView flights that leave between the day before the trip and
+   the day after it, in local airport times, through the FLIGHTVIEW service binding (FlightView accepts TripBook sessions). */
+const localParts = (iso, tz) => {
+  const ms = Date.parse(iso); if (!isFinite(ms)) return { date: '', time: '' };
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(ms).map(x => [x.type, x.value]));
+    return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+  } catch { return { date: iso.slice(0, 10), time: iso.slice(11, 16) }; }
+};
+const shiftDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+async function flightviewFlights(env, req, tripId) {
+  if (!env.FLIGHTVIEW) return err(503, 'FlightView is not connected');
+  const trip = await env.DB.prepare('SELECT start_date, end_date FROM tb_trips WHERE trip_id = ?').bind(tripId).first();
+  let r;
+  try { r = await env.FLIGHTVIEW.fetch(new Request('https://flightview/api/flights', { headers: { Authorization: req.headers.get('Authorization') || '', Accept: 'application/json' } })); }
+  catch { return err(502, "Couldn't reach FlightView"); }
+  if (r.status === 401) return err(401, 'Please sign in to FlightView with this account');
+  if (!r.ok) return err(502, "Couldn't reach FlightView");
+  const from = shiftDay(trip.start_date, -1), to = shiftDay(trip.end_date, 1);
+  const flights = ((await r.json()).flights || []).filter(f => f.status !== 'cancelled').map(f => {
+    const dep = localParts(f.act_dep || f.est_dep || f.sched_dep, f.from?.tz), arr = localParts(f.act_arr || f.est_arr || f.sched_arr, f.to?.tz);
+    const date = dep.date || f.date || '';
+    return { id: f.id, number: String(f.number || '').replace(/^([A-Z0-9]{2})(\d)/, '$1 $2'), airline: f.airline?.name || '',
+      from: f.from?.iata || '', fromCity: f.from?.city || '', to: f.to?.iata || '', toCity: f.to?.city || '',
+      date, time: dep.time, arrDate: arr.date, arrTime: arr.time, seat: f.seat || '', cabin: f.cabin || '', conf: f.confirmation || '',
+      terminal: f.dep_terminal || '', aircraft: f.aircraft?.name || '' };
+  }).filter(f => f.date >= from && f.date <= to).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  return json({ flights });
 }

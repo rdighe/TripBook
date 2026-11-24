@@ -13,6 +13,11 @@ database_id = "12649a77-afd8-4169-b489-16c4c2cdd2c2"
 binding = "SITE"
 id = "f9cc7f8deab249b9be39d01e35565500"
 
+# FlightView's API (rdighe/FlightView), for "Import from FlightView" in Add reservation (api.js flightviewFlights).
+[[services]]
+binding = "FLIGHTVIEW"
+service = "flightview"
+
 [vars]
 APP_SCHEMES = "tripbook,flightview"
 # Other sites that host the web app or share its accounts (FlightView): CORS for the API, and where Google sign-in may return to.
