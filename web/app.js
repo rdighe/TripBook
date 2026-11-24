@@ -473,7 +473,7 @@ function placeMap() {
    Menu > Map picks Apple Maps (the default) or OpenStreetMap. Apple Maps needs a token from the server
    (/api/mapkit-token, signed with a MapKit key); until the server has one, or if MapKit can't load, OpenStreetMap is
    used and the menu says why. */
-let MK = null, MK_STATE = '', MK_WHY = '';
+let MK = null, MK_STATE = '', MK_WHY = '', MK_AUTH = false;
 const mapPref = () => LS.get('tb:map') || 'apple';
 function loadMapKit() {
   if (window.mapkit?.Map) return Promise.resolve();
@@ -502,7 +502,8 @@ async function initAppleMap() {
     if (!initAppleMap.done) {
       initAppleMap.done = true; let used = false;
       mapkit.init({ authorizationCallback: done => { if (!used) { used = true; return done(first); } mapkitToken().then(done).catch(() => done('')); } });
-      mapkit.addEventListener('error', e => { console.warn('MapKit', e.status); if (MK_STATE !== 'ready') fail(e.status === 'Unauthorized' ? 'key rejected' : 'unavailable'); });
+      mapkit.addEventListener('configuration-change', e => { if (e.status === 'Initialized' || e.status === 'Refreshed') MK_AUTH = true; });
+      mapkit.addEventListener('error', e => { console.warn('MapKit', e.status); if (!MK_AUTH) fail(e.status === 'Unauthorized' ? 'key rejected' : 'unavailable'); });
     }
     if (MK_STATE === 'failed') return;
     MK = new mapkit.Map(mapEl, { colorScheme: mkScheme(), showsCompass: mapkit.FeatureVisibility.Hidden, showsScale: mapkit.FeatureVisibility.Hidden,
