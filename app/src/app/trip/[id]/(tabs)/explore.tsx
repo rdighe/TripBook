@@ -67,7 +67,7 @@ export default function Explore() {
         {!chat.length ? <View style={st.prompts}>{PROMPTS.map(p => <Pressable key={p} onPress={() => ask(p)} style={[st.prompt, { backgroundColor: c.paper, borderColor: c.line }]}><Text style={{ color: c.ink, fontWeight: '600' }}>{p}</Text></Pressable>)}</View> : null}
 
         <View style={[st.composer, { backgroundColor: c.paper, borderColor: c.line }]}>
-          <TextInput value={q} onChangeText={setQ} placeholder="Ask anything about the trip" placeholderTextColor={c.ink3} multiline style={{ flex: 1, fontSize: 16, color: c.ink, maxHeight: 140, paddingTop: 0 }}
+          <TextInput value={q} onChangeText={setQ} placeholder="Ask anything about the trip" placeholderTextColor={c.ink3} multiline style={{ flex: 1, fontSize: 16, lineHeight: 21, color: c.ink, maxHeight: 140, paddingTop: 8, paddingBottom: 8, textAlignVertical: 'center' }}
             submitBehavior="submit" returnKeyType="send" onSubmitEditing={() => ask(q)} accessibilityLabel="Your question" />
           <Pressable onPress={() => ask(q)} disabled={asking || !q.trim()} style={[st.send, { backgroundColor: q.trim() && !asking ? c.coral : c.pill2 }]} accessibilityLabel="Send"><Icon name="arrow.up" size={17} color="#fff" weight="bold" /></Pressable>
         </View>
@@ -111,7 +111,7 @@ const st = StyleSheet.create({
   me: { alignSelf: 'flex-end' },
   prompts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   prompt: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, borderRadius: 22, paddingLeft: 16, paddingRight: 6, paddingVertical: 6, minHeight: 48, marginTop: 16, borderWidth: StyleSheet.hairlineWidth },
+  composer: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 22, paddingLeft: 16, paddingRight: 6, paddingVertical: 4, minHeight: 48, marginTop: 16, borderWidth: StyleSheet.hairlineWidth },
   send: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   disc: { flexDirection: 'row', gap: 6, marginTop: 10, marginHorizontal: 4 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 50, borderRadius: 14, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth },

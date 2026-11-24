@@ -1,10 +1,11 @@
 // Itinerary: day chips, then each day with its heading and subheading, total travel, and its stops joined by travel
 // legs. Tap a stop to open it; hold one to move or remove it.
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Leg, StopCard } from '../../../../components/Stops';
+import { MiniMap } from '../../../../components/MiniMap';
 import { Icon, tap } from '../../../../components/ui';
 import * as core from '../../../../core/trip';
 import { LEGS, legModes, setLegMode, useLegsVersion, wantLeg } from '../../../../lib/places';
@@ -21,7 +22,22 @@ export default function Itinerary() {
   const legsV = useLegsVersion();
   const [ideas, setIdeas] = useState(() => kv.get(`tb:${id}:ideas`, true)), [chip, setChip] = useState(0), [modesV, setModesV] = useState(0);
   const scroll = useRef<any>(null), chips = useRef<any>(null), dayY = useRef<number[]>([]), chipX = useRef<number[]>([]), jumping = useRef(0);
-  useFocusEffect(useCallback(() => { t.store.pull(); setIdeas(kv.get(`tb:${id}:ideas`, true)); }, [t.store, id]));
+  const [inset, setInset] = useState(() => kv.get('tb:mapInset', true)), [pending, setPending] = useState<number | null>(null);
+  useFocusEffect(useCallback(() => {
+    t.store.pull(); setIdeas(kv.get(`tb:${id}:ideas`, true));
+    const j = kv.get<number | null>(`tb:${id}:jumpDay`, null); if (j != null) { kv.del(`tb:${id}:jumpDay`); setPending(j); }
+  }, [t.store, id]));
+  // A day asked for from the Overview's filmstrip: scroll there once the days are laid out.
+  useEffect(() => {
+    if (pending == null) return;
+    const tm = setTimeout(() => {
+      setChip(pending); jumping.current = Date.now() + 900;
+      scroll.current?.scrollTo({ y: Math.max(0, (dayY.current[pending] || 0) - 4), animated: true });
+      chips.current?.scrollTo({ x: Math.max(0, (chipX.current[pending] || 0) - 120), animated: true });
+      setPending(null);
+    }, 350);
+    return () => clearTimeout(tm);
+  }, [pending]);
 
   const days = useMemo(() => {
     if (!T) return [];
@@ -98,7 +114,10 @@ export default function Itinerary() {
           <Pressable onPress={() => router.dismissTo('/')} hitSlop={10} accessibilityLabel="All trips"><Icon name="chevron.left" size={20} color={c.ink} weight="semibold" /></Pressable>
           <Text style={[type.m, { color: c.ink, flex: 1, textAlign: 'center' }]} numberOfLines={1}>{T.title}</Text>
           <Pressable onPress={() => { tap(); const v = !ideas; setIdeas(v); kv.set(`tb:${id}:ideas`, v); }} hitSlop={10} accessibilityLabel={ideas ? 'Hide suggestions' : 'Show suggestions'}>
-            <Icon name={ideas ? 'sparkles' : 'sparkles'} size={19} color={ideas ? c.coral : c.ink3} />
+            <Icon name="sparkles" size={19} color={ideas ? c.coral : c.ink3} />
+          </Pressable>
+          <Pressable onPress={() => { tap(); const v = !inset; setInset(v); kv.set('tb:mapInset', v); }} hitSlop={10} accessibilityLabel={inset ? 'Hide the map' : 'Show the map'}>
+            <Icon name="map" size={19} color={inset ? c.blue : c.ink3} />
           </Pressable>
         </View>
         <ScrollView ref={chips} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, gap: 8, paddingBottom: 10 }}>
@@ -108,6 +127,7 @@ export default function Itinerary() {
               <Text style={{ color: chip === di ? c.onBlack : c.ink, fontWeight: '700', fontSize: 14 }}>{core.fmtShort(d.date)}</Text>
             </Pressable>))}
         </ScrollView>
+        {inset ? <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}><MiniMap id={id} T={T} E={E} di={chip} version={t.version} height={140} /></View> : null}
       </View>
       <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: insets.bottom + 140 }} scrollEventThrottle={48} onScroll={e => onScroll(e.nativeEvent.contentOffset.y)} keyboardShouldPersistTaps="handled">
         {days.map(({ d, di, list, legs, tm, tk }: any) => (

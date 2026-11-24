@@ -358,3 +358,47 @@ export const wikiPage = title => `https://en.wikipedia.org/wiki/${encodeURICompo
 export const mapsSearch = (p, name) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name || `${p.lat},${p.lng}`)}`;
 export const mapsDir = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
 export const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/* ---------- overview and map summaries ---------- */
+/** A stop's start as a time (ms), when it has one; uses the stop's or the trip's time zone like buildReminders. */
+export function stopAt(T, d, s) {
+  const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return null;
+  const t = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || T.tz || ''}`).getTime();
+  return isFinite(t) ? t : null;
+}
+/** The next planned stop with a time, from now on (or the trip's first, before it starts). */
+export function nextUp(T, E, now = Date.now()) {
+  for (let di = 0; di < T.days.length; di++) {
+    const d = T.days[di];
+    for (const s of dayStops(T, E, di)) {
+      if (s.status === 'claude' || s.type === 'note') continue;
+      const at = stopAt(T, d, s); if (at != null && at > now - 30 * 6e4) return { d, di, s, at };
+    }
+  }
+  return null;
+}
+/** "SFO → CPT" style airport codes in a flight's title, or null. */
+export function flightCodes(title) {
+  const m = /\b([A-Z]{3})\s*(?:→|->|–|-|to)\s*([A-Z]{3})\b/.exec(title || '');
+  return m ? { from: m[1], to: m[2], rest: (title || '').replace(m[0], '').replace(/[\s·,-]+$/, '').replace(/^[\s·,-]+/, '').trim() } : null;
+}
+/** A day at a glance: its planned stops, travel time and distance (estimates), and a stop worth a photo. */
+export function daySummary(T, E, di, legs = {}) {
+  const list = dayStops(T, E, di).filter(s => s.status !== 'claude');
+  let m = 0, k = 0;
+  list.forEach((s, i) => { const nx = list[i + 1]; const L = nx && legOf(T, s, nx, { legs }); if (L && !L.fly) { m += L.m; k += L.km; } });
+  const hero = list.find(s => wantsPhoto(s) && posOf(T, s) && !posOf(T, s).world && s.type !== 'lodging') || list.find(s => wantsPhoto(s) && posOf(T, s) && !posOf(T, s).world);
+  return { stops: list.filter(s => s.type !== 'note' && !isLodgePill(s)).length, mins: m, km: k, hero: hero ? { name: photoName(T, hero), near: posOf(T, hero) } : null, list };
+}
+/** Whole-trip numbers for the passport stamps. */
+export function tripStats(T, E, legs = {}) {
+  const places = new Set();
+  let km = 0;
+  T.days.forEach((d, di) => {
+    const s = daySummary(T, E, di, legs); km += s.km;
+    s.list.forEach(x => { if (posOf(T, x) && x.type !== 'note' && !isLodgePill(x) && !['flight', 'transfer', 'car'].includes(x.type)) places.add(photoName(T, x)); });
+  });
+  return { days: T.days.length, places: places.size + E.places.length, km };
+}
+/** Nights between two dates, if both parse. */
+export const nights = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return isFinite(x) && isFinite(y) && y > x ? Math.round((y - x) / 864e5) : 0; };
