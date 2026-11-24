@@ -138,7 +138,10 @@ export default function App() {
       if (hasTrip.current && away > LOCK_AFTER_MS) { setLocked(true); unlock(); }
     });
     // Invite links opened on the phone: tripbook://join/<code> or https://…/join/<code>.
-    const onUrl = ({ url }) => { const m = /\/join\/([a-f0-9]{8,40})/.exec(url || ''); if (m) web.current?.injectJavaScript(`localStorage.setItem('tb:join', ${JSON.stringify(m[1])}); location.replace('/'); true;`); };
+    const onUrl = ({ url }) => {
+      // A waitlist alert tapped in FlightView: tripbook://members opens Members (admins).
+      if (/^tripbook:\/\/members/.test(url || '')) return web.current?.injectJavaScript('window.tbOpenMembers && window.tbOpenMembers(); true;');
+      const m = /\/join\/([a-f0-9]{8,40})/.exec(url || ''); if (m) web.current?.injectJavaScript(`localStorage.setItem('tb:join', ${JSON.stringify(m[1])}); location.replace('/'); true;`); };
     Linking.getInitialURL().then(u => u && setTimeout(() => onUrl({ url: u }), 1500));
     const linkSub = Linking.addEventListener('url', onUrl);
     return () => { sub.remove(); linkSub.remove(); };

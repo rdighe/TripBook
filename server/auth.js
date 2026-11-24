@@ -59,7 +59,12 @@ export async function userFor(env, authSub, email, name) {
     ON CONFLICT (auth_sub) DO UPDATE SET
       email = CASE WHEN excluded.email <> '' THEN excluded.email ELSE users.email END,
       name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE users.name END`).bind(authSub, email || '', name || '', now, first).run();
-  const row = await env.DB.prepare('SELECT user_id, email, name, status FROM users WHERE auth_sub = ?').bind(authSub).first();
+  const row = await env.DB.prepare('SELECT user_id, email, name, status, created FROM users WHERE auth_sub = ?').bind(authSub).first();
+  // A brand-new account on the waitlist: push the admins (through FlightView's push, server/adminalerts.js there).
+  if (row.created === now && row.status === 'waiting' && env.ADMIN_ALERTS && !authSub.startsWith('dev:')) {
+    const adminIds = (env.ADMIN_USER_IDS || '').split(',').map(s => Number(s.trim())).filter(Number.isInteger);
+    try { await env.ADMIN_ALERTS.waitlistJoined({ adminIds, name: row.name, email: row.email }); } catch (e) { console.error('waitlist alert', e.message); }
+  }
   return account(env, row);
 }
 

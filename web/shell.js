@@ -248,6 +248,9 @@ function showWaitlist(status) {
     try { const r = await fetch(API + '/api/me', { headers: { Authorization: authHeader() } }); if ((await r.json()).user?.status === 'active') location.reload(); } catch {}
   });
 }
+/* From a waitlist alert (the iPhone app's tripbook://members, or ?members=1 on the web): open Members once the account
+   is known to be an admin's. */
+window.tbOpenMembers = async () => { if (!ME_ACCOUNT?.admin) await loadAccount(); if (ME_ACCOUNT?.admin) membersSheet(); };
 /* Admins: who can use the apps. Approve the waiting, decline, or take access away. */
 async function membersSheet() {
   let list = [];
@@ -337,4 +340,5 @@ addEventListener('DOMContentLoaded', () => {
   const trip = new URLSearchParams(location.search).get('trip');
   if (trip && /^[a-f0-9]{8,32}$/.test(trip)) return openTrip(trip);
   showHome();
+  if (new URLSearchParams(location.search).get('members')) { history.replaceState(null, '', location.pathname); window.tbOpenMembers(); }
 });
