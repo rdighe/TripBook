@@ -129,6 +129,7 @@ export default function App() {
         } catch (err) { send('tbSignInError', String(err?.message || err)); }
       }
       if (m.type === 'theme') setDark(!!m.dark);
+      if (m.type === 'openFlightView') await Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'));
       if (m.type === 'share') await Share.share({ message: m.message, url: m.url, title: m.title });
       if (m.type === 'open') {
         const uri = await writeTemp(m.name, m.b64);

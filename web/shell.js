@@ -13,6 +13,7 @@ const LSJ = { get(k, d) { try { const v = JSON.parse(LS.get(k)); return v ?? d; 
 const TB_SERVER = 'https://tripbook.rohandighe1.workers.dev';
 const BASE = new URL(document.baseURI).pathname;
 const PRIVACY_URL = NATIVE ? 'https://foodscape.blog/travel/privacy.html' : 'privacy.html';
+const FV_SERVER = 'https://flightview.rohandighe1.workers.dev';
 const API = NATIVE || location.origin === TB_SERVER || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : TB_SERVER;
 function postNative(msg) { if (NATIVE) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); }
 
@@ -176,7 +177,7 @@ async function showHome() {
     const today = new Date().toISOString().slice(0, 10);
     const up = (trips || []).filter(t => t.end >= today).sort((a, b) => a.start.localeCompare(b.start)), past = (trips || []).filter(t => t.end < today);
     home.innerHTML = `<main class="home">
-        <div class="home-top"><span class="brand"><img src="icon-192.png" alt="">TripBook</span><button class="icon-btn" id="meBtn" aria-label="Account">${avatar(me)}</button></div>
+        <div class="home-top"><span class="brand"><img src="icon-192.png" alt="">TripBook</span><span class="top-actions"><a class="app-switch" id="fvLink" href="${HOSTED ? '/travel/flightview/' : FV_SERVER + '/'}" aria-label="Open FlightView"><svg class="app-logo" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 200"><mask id="fvm"><rect width="340" height="200" fill="#fff"/><circle cx="250" cy="4" r="12" fill="#000"/><circle cx="250" cy="196" r="12" fill="#000"/></mask><rect class="pass-body" x="4" y="4" width="332" height="192" rx="16" fill="#1B1A17" mask="url(#fvm)"/><path d="M250 24 V176" stroke="#F6F1E7" stroke-width="2" stroke-dasharray="4 6"/><path d="M30.28 109.8V90.2H42.83V93.73H33.98V98.21H42.66V101.74H33.98V109.8ZM50.25 109.8V90.2H53.95V106.27H62.85V109.8ZM70.11 109.8V106.27H74.81V93.73H70.11V90.2H83.21V93.73H78.51V106.27H83.21V109.8ZM95.9 110.19Q94.11 110.19 92.65 109.31Q91.2 108.43 90.33 106.66Q89.46 104.9 89.46 102.3V97.7Q89.46 95.16 90.4 93.39Q91.34 91.63 92.99 90.72Q94.64 89.81 96.8 89.81Q99.04 89.81 100.63 90.76Q102.23 91.71 103.07 93.32Q103.91 94.93 103.91 96.92V97.26H100.21V96.92Q100.21 95.16 99.3 94.25Q98.39 93.34 96.74 93.34Q95.2 93.34 94.18 94.37Q93.16 95.41 93.16 97.98V102.13Q93.16 106.66 96.85 106.66Q98.5 106.66 99.36 105.77Q100.21 104.87 100.21 103.42H95.51V99.89H103.91V109.8H100.55V107.62H100.04Q99.71 108.71 98.76 109.45Q97.8 110.19 95.9 110.19ZM110.07 109.8V90.2H113.77V98.21H120.1V90.2H123.79V109.8H120.1V101.74H113.77V109.8ZM135.22 109.8V93.73H130.01V90.2H144.12V93.73H138.92V109.8ZM153.73 109.8 149.31 90.2H153.12L156.95 107.95H157.46L161.29 90.2H165.1L160.68 109.8ZM170.79 109.8V106.27H175.49V93.73H170.79V90.2H183.89V93.73H179.19V106.27H183.89V109.8ZM191.2 109.8V90.2H203.58V93.73H194.9V98.21H203.24V101.74H194.9V106.27H203.92V109.8ZM209.94 109.8 209.27 90.2H212.63L213.08 105.1V107.62H213.75V105.1L214.64 90.2H220.58L221.48 105.1V107.62H222.15V105.1L222.6 90.2H225.96L225.28 109.8H218.84L217.95 94.9V92.22H217.28V94.9L216.38 109.8Z" fill="#D9472F"/><path d="M276 100 l44 0 M312 90 l10 10 l-10 10 M286 88 l14 12 l-14 12" fill="none" stroke="#D9472F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></a><button class="icon-btn" id="meBtn" aria-label="Account">${avatar(me)}</button></span></div>
         ${offline ? '<p class="t-sub muted">Offline. Showing the trips saved on this device.</p>' : ''}
         <h2 class="h-l">${up.length ? 'Upcoming trips' : 'Your trips'}</h2>
         ${trips && !trips.length ? `<div class="empty-card"><div class="h-m" style="color:var(--ink);margin-bottom:6px">Where to next?</div>Plan a trip, or open an invite link from a friend.</div>` : ''}
@@ -190,6 +191,7 @@ async function showHome() {
   draw();
   home.onclick = async e => {
     const o = e.target.closest('[data-open]'); if (o) return go('?trip=' + o.dataset.open);
+    if (e.target.closest('#fvLink') && NATIVE) { e.preventDefault(); return postNative({ type: 'openFlightView' }); }
     if (e.target.closest('[data-h="new"]')) return newTripSheet();
     if (e.target.closest('#meBtn')) {
       const a = await actionSheet(me.name || me.email, [
