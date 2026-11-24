@@ -1,6 +1,13 @@
 /* TripBook shell: shared helpers, sign-in (Google, Apple), the Trips home, invites, and opening a trip.
    The server is this site's own origin; the iOS app loads this page with the same origin. */
 const NATIVE = !!window.ReactNativeWebView;
+// In the iPhone app the page itself never zooms (a pinch or double tap anywhere but the map zoomed the whole page, and
+// the web view kept it). Maps handle their own pinch. The website stays zoomable.
+if (NATIVE) {
+  const vp = document.querySelector('meta[name=viewport]');
+  if (vp) vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+  document.documentElement.style.touchAction = 'pan-x pan-y';
+}
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
