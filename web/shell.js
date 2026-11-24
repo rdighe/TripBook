@@ -193,6 +193,7 @@ async function showHome() {
   loadAccount().then(() => { const b = $('#meBtn'); if (b && WAITING) { b.classList.add('has-badge'); b.dataset.badge = WAITING; } });
   try { trips = (await apiFetch('/api/trips')).trips; LSJ.set('tb:c:trips', trips); } catch (e) { if (!trips) trips = []; offline = !navigator.onLine; if (navigator.onLine) toast(e.message); }
   draw();
+  if (showWaitlist.on) return; // the trips request found the account on the waitlist: its screen keeps the taps
   home.onclick = async e => {
     const o = e.target.closest('[data-open]'); if (o) return go('?trip=' + o.dataset.open);
     if (e.target.closest('#fvLink') && NATIVE) { e.preventDefault(); return postNative({ type: 'openFlightView' }); }
@@ -238,14 +239,14 @@ function showWaitlist(status) {
       <button class="link" data-wl="del">Delete my account</button></div></main>`;
   el.onclick = async e => {
     const a = e.target.closest('[data-wl]')?.dataset.wl;
-    if (a === 'check') return location.reload();
+    if (a === 'check') return location.replace(BASE + location.search);
     if (a === 'out') return signOut();
-    if (a === 'del' && confirm('Delete your account?')) { try { await fetch(API + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {} signOut(); }
+    if (a === 'del' && confirm('Delete your account? You leave the waitlist, and nothing is kept.')) { try { await fetch(API + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {} signOut(); }
   };
   // Approved while the app was open in the background: let them in when they come back.
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible') return;
-    try { const r = await fetch(API + '/api/me', { headers: { Authorization: authHeader() } }); if ((await r.json()).user?.status === 'active') location.reload(); } catch {}
+    try { const r = await fetch(API + '/api/me', { headers: { Authorization: authHeader() } }); if ((await r.json()).user?.status === 'active') location.replace(BASE + location.search); } catch {}
   });
 }
 /* From a waitlist alert (the iPhone app's tripbook://members, or ?members=1 on the web): open Members once the account
