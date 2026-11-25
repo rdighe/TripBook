@@ -152,15 +152,18 @@ function NextUp({ t }: { t: TripT }) {
 /* ---------- travel wallet ---------- */
 function Wallet({ t }: { t: TripT }) {
   const { T, E, canEdit, store } = t, id = store.id;
-  const all = core.allReservations(T, E), byDate = (a: any, b: any) => (Date.parse(`${core.firstWhen(a.when || a.checkin).date.replace(/^\w{3} /, '')} ${T.start.slice(0, 4)}`) || 0) - (Date.parse(`${core.firstWhen(b.when || b.checkin).date.replace(/^\w{3} /, '')} ${T.start.slice(0, 4)}`) || 0);
-  const flights = all.filter((r: any) => r.kind === 'flight').sort(byDate), stays = all.filter((r: any) => r.kind === 'lodging').sort(byDate);
+  const year = T.start.slice(0, 4), when = (date: string) => Date.parse(`${date.replace(/^\w{3} /, '')} ${year}`) || 0;
+  const all = core.allReservations(T, E), byDate = (a: any, b: any) => when(core.firstWhen(a.when || a.checkin).date) - when(core.firstWhen(b.when || b.checkin).date);
+  // Every flight is its own ticket: a round-trip booking shows as its outbound and return flights.
+  const flights = all.filter((r: any) => r.kind === 'flight').flatMap((r: any) => core.flightLegs(r).map((f: any) => ({ id: `${r.id}:${f.leg}`, r, f }))).sort((a: any, b: any) => when(a.f.date) - when(b.f.date));
+  const stays = all.filter((r: any) => r.kind === 'lodging').sort(byDate);
   const order = ['car', 'transfer', 'activity', 'food', 'other'], rest = all.filter((r: any) => r.kind !== 'flight' && r.kind !== 'lodging').sort((a: any, b: any) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return (
     <>
       <Head title="Travel wallet" right={canEdit ? <Button small kind="black" icon="plus" title="Booking" onPress={() => nav.addRes(id)} /> : null} />
       <View style={{ paddingHorizontal: 14, gap: 14 }}>
         {!all.length ? <Empty text={canEdit ? 'Flights, stays, cars and reservations go here. Add one, or import a confirmation from the + menu.' : 'No bookings yet.'} /> : null}
-        {flights.length ? <Stack label="Flights" items={flights} height={FLIGHT_H} render={(r, onPress) => <FlightTicket r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
+        {flights.length ? <Stack label="Flights" items={flights} height={FLIGHT_H} render={(x, onPress) => <FlightTicket r={x.r} f={x.f} onPress={onPress} />} onOpen={x => nav.openRes(id, x.r.id)} /> : null}
         {stays.length ? <Stack label="Stays" items={stays} height={STAY_H} render={(r, onPress) => <StayCard r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
         {rest.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{rest.map((r: any) => <Stub key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}</View> : null}
       </View>
@@ -192,15 +195,15 @@ function Stack({ label, items, height, render, onOpen }: { label: string; items:
   );
 }
 const statusPill = (r: any, c: any) => r.status === 'owed' ? <Text style={{ fontSize: 11, fontWeight: '700', color: c.amber }}>Payment due</Text> : r.status ? <Text style={[st.paid, { color: c.green }]}>{core.resStatus(r)}</Text> : null;
-function FlightTicket({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), f = core.flightInfo(r);
+function FlightTicket({ r, f, onPress }: { r: any; f: any; onPress: () => void }) {
+  const c = useColors();
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.ticket, { height: FLIGHT_H, backgroundColor: c.paper, opacity: pressed ? 0.9 : 1 }]}>
       <View style={{ flex: 1, paddingHorizontal: 16, justifyContent: 'center', minWidth: 0 }}>
         <Text style={[caps, { color: c.blue }]} numberOfLines={1}>FLIGHT{f.date ? ' · ' + f.date : ''}{f.time ? ' · ' + f.time : ''}</Text>
         {f.from && f.to ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
           <Text style={[st.code, { color: c.ink }]}>{f.from}</Text>
-          <View style={[st.dots, { borderColor: c.dash }]} /><Icon name={f.round ? 'arrow.left.arrow.right' : 'airplane'} size={15} color={c.blue} /><View style={[st.dots, { borderColor: c.dash }]} />
+          <View style={[st.dots, { borderColor: c.dash }]} /><Icon name="airplane" size={15} color={c.blue} /><View style={[st.dots, { borderColor: c.dash }]} />
           <Text style={[st.code, { color: c.ink }]}>{f.to}</Text>
         </View> : <Text style={{ fontSize: 22, fontWeight: '800', color: c.ink, marginTop: 4 }} numberOfLines={1}>{r.title}</Text>}
         {f.sub ? <Text style={{ fontSize: 13, color: c.ink2, marginTop: 1 }} numberOfLines={1}>{f.sub}</Text> : null}

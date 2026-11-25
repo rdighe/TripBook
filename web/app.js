@@ -332,11 +332,23 @@ function flightInfo(r) {
   const src = [r.when, r.checkin].filter(Boolean).join(' '), date = datesIn(src)[0] || (/^\d{4}-\d\d-\d\d$/.test(r.date || '') ? r.date : '');
   return { ...(codes || {}), round, date, time: timeIn(src) || r.time || '', sub: [nums.join(' / '), airline, aircraft].filter(Boolean).join(' · ') };
 }
+/* A booking's flights as one-way tickets: a round trip ("CPT ⇄ Kruger (MQP)") becomes its outbound and return flights,
+   each with its own date, time and flight number when the booking gives them. As app/src/core/trip.js flightLegs. */
+function flightLegs(r) {
+  const f = flightInfo(r);
+  if (!f.round || !f.from || !f.to) return [{ ...f, round: false, leg: 0 }];
+  const text = `${r.title || ''} · ${r.details || ''}`, src = [r.when, r.checkin].filter(Boolean).join(' '), dates = datesIn(src), times = [...src.matchAll(/\b(\d{1,2}:\d{2})\b/g)].map(m => m[1]);
+  const segs = [...text.matchAll(/\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\s+([A-Z]{3})\b(?:\s+(\d{1,2}:\d{2}))?\s*(?:→|->)\s*([A-Z]{3})\b/g)].map(m => ({ num: `${m[1]} ${m[2]}`, from: m[3], time: m[4] || '', to: m[5] }));
+  const parts = f.sub ? f.sub.split(' · ') : [], nums = /\d/.test(parts[0] || '') ? parts.shift().split(' / ') : [], rest = parts.join(' · '); // rest: airline · aircraft
+  const legs = [segs[0] || { num: nums[0] || '', from: f.from, to: f.to, time: '' }, segs[1] || { num: nums[1] || '', from: f.to, to: f.from, time: '' }];
+  return legs.map((g, i) => ({ ...f, round: false, leg: i, from: g.from, to: g.to, date: dates[i] || (i ? '' : f.date), time: g.time || times[i] || (i ? '' : f.time),
+    sub: [g.num, rest].filter(Boolean).join(' · ') }));
+}
 const confStub = r => `<span class="tk-stub">${r.conf && !PRIVATE ? `<small>Conf</small><b class="mono">${esc(r.conf)}</b>` : ic('plane', 'lg')}${PRIVATE ? '' : resStatus(r)}</span>`;
-function flightCard(r) {
-  const f = flightInfo(r), eyebrow = ['Flight', f.date && capsDate(f.date), f.time].filter(Boolean).join(' · ');
+function flightCard({ r, f }) {
+  const eyebrow = ['Flight', f.date && capsDate(f.date), f.time].filter(Boolean).join(' · ');
   return `<button class="wcard ticket" data-res="${esc(r.id)}"><span class="tk-main"><small class="tk-eyebrow">${esc(eyebrow)}</small>
-    ${f.from ? `<span class="tk-route"><b>${esc(f.from)}</b><i></i>${f.round ? '<span class="tk-rt">⇄</span>' : ic('plane', 'sm')}<i></i><b>${esc(f.to)}</b></span>` : `<span class="tk-title">${esc(r.title)}</span>`}
+    ${f.from ? `<span class="tk-route"><b>${esc(f.from)}</b><i></i>${ic('plane', 'sm')}<i></i><b>${esc(f.to)}</b></span>` : `<span class="tk-title">${esc(r.title)}</span>`}
     ${f.sub ? `<span class="tk-sub">${esc(f.sub)}</span>` : ''}</span>${confStub(r)}</button>`;
 }
 function stayCard(r) {
@@ -353,7 +365,7 @@ function stubCard(r) {
 }
 /* More than one flight (or stay) sits in a stack: the first card in front, two peeking below it. A tap fans it out. */
 const openStacks = new Set();
-function stackHTML(kind, list, card, noun) {
+function stackHTML(kind, list, card, noun) { // list items are bookings, or { r, f } flight tickets
   if (list.length < 2) return list.map(card).join('');
   afterRender.push(sizeStacks);
   return `<div class="wgroup${openStacks.has(kind) ? ' open' : ''}" data-stack="${kind}"><div class="wgroup-h"><small class="caps">${list.length} ${noun}</small><button class="link" data-collapse="${kind}">Collapse</button></div>
@@ -365,7 +377,9 @@ function walletHTML() {
   const all = allReservations(), order = Object.keys(RES_KINDS), by = k => all.filter(r => r.kind === k);
   const rest = all.filter(r => r.kind !== 'flight' && r.kind !== 'lodging').sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   if (!all.length) return `<p class="muted ov-empty">${CAN_EDIT ? 'Flights, stays, cars and reservations go here. Add one, or import a confirmation from the + menu.' : 'No bookings yet.'}</p>`;
-  return `<div class="wallet">${stackHTML('flight', by('flight'), flightCard, 'flights')}${stackHTML('lodging', by('lodging'), stayCard, 'stays')}
+  // Every flight is its own ticket: a round-trip booking shows as its outbound and return flights.
+  const tickets = by('flight').flatMap(r => flightLegs(r).map(f => ({ r, f }))).sort((a, b) => (Date.parse(a.f.date) || 0) - (Date.parse(b.f.date) || 0));
+  return `<div class="wallet">${stackHTML('flight', tickets, flightCard, 'flights')}${stackHTML('lodging', by('lodging'), stayCard, 'stays')}
     ${rest.length ? `<div class="wstubs">${rest.map(stubCard).join('')}</div>` : ''}</div>`;
 }
 

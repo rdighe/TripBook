@@ -111,14 +111,14 @@ export default function TripMap() {
 /** One stop's card in a day's story. */
 function StoryCard({ T, E, di, s, color, on, next, onPress }: { T: any; E: any; di: number; s: any; color: string; on: boolean; next: string | null; onPress: () => void }) {
   const c = useColors(), p = core.posOf(T, s), name = core.isLodgePill(s) ? core.lodgeName(s) : core.photoName(T, s);
-  const subj = core.photoSubject(T, E, di, s), ph = usePhoto(subj?.name || null, subj?.near || null), f = s.type === 'flight' ? core.flightInfo(s) : null;
+  const subj = core.photoSubject(T, E, di, s), ph = usePhoto(subj?.name || null, subj?.near || null), f = s.type === 'flight' ? core.stopFlight(T, E, di, s) : null;
   const r = s.res ? core.allReservations(T, E).find((x: any) => x.id === s.res) : null, tag = core.tagFrom(ph?.desc);
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.card, { backgroundColor: c.paper, transform: [{ scale: pressed ? 0.98 : on ? 1 : 0.96 }], opacity: on ? 1 : 0.92 }]}>
       <View style={{ height: 150, backgroundColor: c.pill }}>
         {ph ? <Photo src={core.bigger(ph.src, 640)} style={StyleSheet.absoluteFill} radius={0} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={core.isLodgePill(s) ? 'bed.double.fill' : s.type === 'note' ? 'note.text' : 'mappin.and.ellipse'} size={30} color={c.ink3} /></View>}
         <View style={[st.num, { backgroundColor: color }]}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>{s._n || '•'}</Text></View>
-        {f?.from && f.to ? <View style={st.route}><Text style={st.routeCode}>{f.from}</Text><Icon name={f.round ? 'arrow.left.arrow.right' : 'airplane'} size={16} color="#fff" /><Text style={st.routeCode}>{f.to}</Text></View> : null}
+        {f?.from && f.to ? <View style={st.route}><Text style={st.routeCode}>{f.from}</Text><Icon name="airplane" size={16} color="#fff" /><Text style={st.routeCode}>{f.to}</Text></View> : null}
         {s.time ? <View style={st.time}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{s.time}</Text></View> : null}
       </View>
       <View style={{ padding: 12, paddingHorizontal: 14, gap: 3 }}>

@@ -70,12 +70,12 @@ export function TimeMap({ id, T, E, version, height = 210 }: { id: string; T: an
 
 function Stop({ T, E, x, on, onPress }: { T: any; E: any; x: Item; on: boolean; onPress: () => void }) {
   const c = useColors(), subj = core.photoSubject(T, E, x.di, x.s), ph = usePhoto(subj?.name || null, subj?.near || null);
-  const f = x.s.type === 'flight' ? core.flightInfo(x.s) : null;
+  const f = x.s.type === 'flight' ? core.stopFlight(T, E, x.di, x.s) : null;
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.card, { backgroundColor: c.paper, borderColor: on ? x.d.color : 'transparent', opacity: pressed ? 0.85 : 1 }]}>
       <View style={{ height: 78, backgroundColor: c.pill }}>
         {ph ? <Photo src={core.bigger(ph.src, 320)} style={StyleSheet.absoluteFill} radius={0} /> : null}
-        {f?.from && f.to ? <View style={st.route}><Text style={st.routeText}>{f.from} {f.round ? '⇄' : '→'} {f.to}</Text></View> : null}
+        {f?.from && f.to ? <View style={st.route}><Text style={st.routeText}>{f.from} → {f.to}</Text></View> : null}
         {x.first ? <View style={[st.day, { backgroundColor: x.d.color }]}><Text style={{ color: '#fff', fontSize: 10.5, fontWeight: '800' }}>DAY {x.di + 1}</Text></View> : null}
       </View>
       <View style={{ padding: 9, gap: 2 }}>

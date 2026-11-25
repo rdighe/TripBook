@@ -450,7 +450,7 @@ const CITIES = { CPT: 'Cape Town', JNB: 'Johannesburg', DUR: 'Durban', PLZ: 'Gqe
 export function photoSubject(T, E, di, s) {
   if (s.type === 'note') return null;
   if (s.type === 'flight') {
-    const f = flightInfo(s), city = CITIES[f.to] || (!f.to && /→\s*([A-Za-z][\w .'-]+?)(?:\s*\(|$)/.exec(s.title || '')?.[1]);
+    const f = stopFlight(T, E, di, s), city = CITIES[f.to] || (!f.to && /→\s*([A-Za-z][\w .'-]+?)(?:\s*\(|$)/.exec(s.title || '')?.[1]);
     if (city) return { name: city, near: null };
     for (let d = di; d < Math.min(T.days.length, di + 2); d++) {
       const list = dayStops(T, E, d), from = d === di ? list.findIndex(x => x.key === s.key) + 1 : 0;
@@ -462,4 +462,29 @@ export function photoSubject(T, E, di, s) {
   const p = posOf(T, s), near = p && !p.world ? p : null;
   if (isLodgePill(s)) return { name: lodgeName(s), near };
   return wantsPhoto(s) ? { name: photoName(T, s), near } : null;
+}
+
+/** A booking's flights as one-way tickets: a round trip ("CPT ⇄ Kruger (MQP)") becomes its outbound and return
+ *  flights, each with its own date, time and flight number when the booking gives them; other flights stay as one. */
+export function flightLegs(r) {
+  const f = flightInfo(r);
+  if (!f.round || !f.from || !f.to) return [{ ...f, round: false, leg: 0 }];
+  const text = `${r.title || ''} · ${r.details || ''}`, w = String(r.when || r.checkin || '');
+  const segs = [...text.matchAll(/\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\s+([A-Z]{3})\b(?:\s+(\d{1,2}:\d{2}))?\s*(?:→|->)\s*([A-Z]{3})\b/g)]
+    .map(m => ({ num: `${m[1]} ${m[2]}`, from: m[3], time: m[4] || '', to: m[5] }));
+  const dates = [...w.matchAll(new RegExp(`(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\w*,?\\s+)?(${MON})\\w*\\.?\\s+(\\d{1,2})`, 'g'))].map(m => ({ date: [m[1], m[2], m[3]].filter(Boolean).join(' ').toUpperCase(), mon: m[2].toUpperCase(), day: m[3] }));
+  const times = [...w.matchAll(/\b(\d{1,2}:\d{2})\b/g)].map(m => m[1]);
+  const out = segs[0] || { num: f.nums[0] || '', from: f.from, to: f.to, time: '' }, back = segs[1] || { num: f.nums[1] || '', from: f.to, to: f.from, time: '' };
+  return [out, back].map((g, i) => {
+    const d = dates[i] || (i === 0 ? { date: f.date, mon: f.mon, day: f.day } : { date: '', mon: '', day: '' });
+    return { ...f, ...d, round: false, leg: i, from: g.from, to: g.to, nums: g.num ? [g.num] : [], time: g.time || times[i] || (i === 0 ? f.time : ''),
+      sub: [g.num, f.airline, f.aircraft].filter(Boolean).join(' · ') };
+  });
+}
+/** The one-way flight a flight stop stands for: a round trip's outbound on its first day, its return on a later one. */
+export function stopFlight(T, E, di, s) {
+  const legs = flightLegs(s);
+  if (legs.length < 2) return legs[0];
+  const earlier = T.days.slice(0, di).some((d, j) => dayStops(T, E, j).some(x => x.type === 'flight' && x.title === s.title));
+  return legs[earlier ? 1 : 0];
 }
