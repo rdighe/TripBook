@@ -626,3 +626,20 @@ body:has(.sheet-bg) .new-fab { visibility: hidden; }
 body.embed .tabbar, body.embed [data-go-home] { display: none !important; }
 body.embed .main { padding-bottom: calc(110px + var(--safe-b)); } /* clear of the app's tab bar */
 body.embed .fabs { bottom: calc(70px + var(--safe-b)); }
+
+/* ---------- cards on every tab, as on the Overview: solid paper, a soft shadow, no frosted glass; icon badges in
+   solid colour. Bars, sheets and floating buttons stay glass (as the iPhone app's chrome). ---------- */
+:root { --card-shadow: 0 1px 2px rgba(17, 24, 39, .05), 0 3px 10px rgba(17, 24, 39, .07); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --card-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .35); } }
+:root[data-theme="dark"] { --card-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 4px 14px rgba(0, 0, 0, .35); }
+.card, .band.panel { background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; border: 0; box-shadow: var(--card-shadow); }
+.card { border-radius: 18px; }
+.res-card:hover, .place:hover { background: var(--paper-2); }
+.place.suggest { background: var(--paper-2); border: 1.5px dashed var(--coral-soft); box-shadow: none; }
+.res-card .badge { background: var(--blue); color: #fff; }
+.res-card .badge.lodging { background: var(--purple); color: #fff; }
+.res-card .badge.car, .res-card .badge.transfer { background: var(--green); color: #fff; }
+.res-card .badge.activity, .res-card .badge.food { background: var(--coral); color: #fff; }
+.msg.it { background: var(--paper); box-shadow: var(--card-shadow); }
+.prompts .chip { background: var(--paper); box-shadow: var(--card-shadow); }
+.composer textarea { background: var(--paper); box-shadow: var(--card-shadow); }
