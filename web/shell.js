@@ -75,7 +75,7 @@ function routeSketch(points, color, w = 300, h = 132, pad = 18) {
 
 /* Place photos from Wikipedia (free, credited). A match must share a real word with the place's name and, when both have coordinates,
    sit within 50 km of it; results are cached on the device, misses included. */
-const PHOTOS = LSJ.get('tb:photos2', {});
+const PHOTOS = LSJ.get('tb:photos3', {});
 const photoQ = []; let photoBusy = 0;
 const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
 function wikiPhoto(name, near, size = 400) {
@@ -86,22 +86,16 @@ function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length && navigator.onLine) {
     const job = photoQ.shift(); photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
-    fetch(`${API}/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
-      const pages = j.pages || [];
-      const words = job.name.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the'].includes(w));
-      const ok = pg => {
-        if (!pg.src) return false;
-        if (!words.some(w => pg.title.toLowerCase().includes(w))) return false;
-        if (job.near && pg.lat != null) { const R = 6371, t = Math.PI / 180, x = Math.sin((pg.lat - job.near.lat) * t / 2) ** 2 + Math.cos(pg.lat * t) * Math.cos(job.near.lat * t) * Math.sin((pg.lng - job.near.lng) * t / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)) < 50; }
-        return true;
-      };
-      const pg = pages.find(ok);
-      PHOTOS[job.k] = pg ? { src: pg.src, title: pg.title, desc: pg.desc } : null;
-      LSJ.set('tb:photos2', PHOTOS); job.res(PHOTOS[job.k]);
+    fetch(`${API}/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
+      // The server picks the photo: Wikipedia, then Wikimedia Commons photos taken nearby, then Google Places.
+      PHOTOS[job.k] = j.photo || null;
+      LSJ.set('tb:photos3', PHOTOS); job.res(PHOTOS[job.k]);
     }).catch(() => job.res(null)).finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
 }
-const bigger = (src, w) => src ? src.replace(/\/(\d+)px-/, `/${w}px-`) : src;
+/* A Wikimedia photo at another width. Wikimedia only serves its standard widths (any other is an error), so round up to one. */
+const WIKI_WIDTHS = [60, 120, 250, 330, 500, 960, 1280, 1920];
+const bigger = (src, w) => src && /\/\d+px-/.test(src) ? src.replace(/\/(\d+)px-/, `/${WIKI_WIDTHS.find(x => x >= w) || 1920}px-`) : src;
 
 /* Sheets: iOS-style bottom sheets with a grabber, Cancel/Done slots, swipe-free close by tapping the scrim. */
 function openSheet({ title = '', left = 'Close', right = '', body = '', onRight, onClose, mount }) {

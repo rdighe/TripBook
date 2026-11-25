@@ -145,7 +145,7 @@ export default function Itinerary() {
             </View> : null}
             {list.length ? list.map((s: any, i: number) => (
               <View key={s.key}>
-                <StopCard T={T} s={s} d={d} res={s.res ? resById.get(s.res) : undefined} me={me} shared={shared} canEdit={canEdit}
+                <StopCard T={T} E={E} s={s} d={d} res={s.res ? resById.get(s.res) : undefined} me={me} shared={shared} canEdit={canEdit}
                   onPress={() => nav.openStop(id, di, s.key)} onLongPress={() => stopMenu(di, s, i, list.length)}
                   onAdopt={() => t.edit(E => core.adoptSuggestion(T, E, me, di, s.key))} />
                 {i < list.length - 1 ? <Leg L={legs[i]} onToggle={() => { const nx = list.slice(i + 1).find((x: any) => ideas || x.status !== 'claude'); setLegMode(id, `${s.key}|${nx.key}`, legs[i].mode === 'walk' ? 'car' : 'walk'); setModesV(v => v + 1); }} /> : null}

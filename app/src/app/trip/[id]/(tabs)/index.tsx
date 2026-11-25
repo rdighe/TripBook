@@ -55,7 +55,7 @@ export default function Overview() {
         <Pass t={t} />
         <NextUp t={t} />
 
-        <Head title="The route" right={<Pressable onPress={() => router.navigate(`/trip/${id}/itinerary`)} hitSlop={10}><Text style={{ color: c.blue, fontWeight: '600', fontSize: 15 }}>Itinerary</Text></Pressable>} />
+        <View style={{ height: 24 }} />
         <TimeMap id={id} T={T} E={E} version={t.version} />
 
         <Wallet t={t} />

@@ -136,7 +136,7 @@ async function autoCover() {
   store.set('coverTried', true);
   for (const c of coverCandidates().slice(0, 10)) {
     const r = await wikiPhoto(c.name, c.near);
-    if (r) return setCover({ url: bigger(r.src, 1280), credit: r.title, page: `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}` }, true);
+    if (r) return setCover({ url: bigger(r.src, 1280), credit: r.title, page: r.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}` }, true);
   }
 }
 async function setCover(cover, quiet) {
@@ -418,7 +418,7 @@ function docsHTML() {
 
 function vOverview() {
   return `${nextUpHTML()}
-    <section class="ov-sec">${ovHead('The route', `<button class="link" data-view="itinerary">Itinerary</button>`)}${routeHTML()}</section>
+    <section class="ov-sec ov-route">${routeHTML()}</section>
     <section class="ov-sec">${ovHead('Travel wallet', CAN_EDIT ? `<button class="btn black sm edit-only" data-addres="">${ic('plus', 'sm')}Booking</button>` : '')}${walletHTML()}</section>
     <section class="ov-sec">${ovHead('Notes')}${postcardHTML()}</section>
     <section class="ov-sec">${ovHead('Places to visit')}${placesHTML()}</section>

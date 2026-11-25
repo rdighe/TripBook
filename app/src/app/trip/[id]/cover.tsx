@@ -19,7 +19,7 @@ export default function Cover() {
   const use = async (ph: { src: string; title: string }) => {
     tap(); setBusy(true);
     try {
-      await t.store.patch({ cover: { url: core.bigger(ph.src, 1280), credit: ph.title, page: core.wikiPage(ph.title) } });
+      await t.store.patch({ cover: { url: core.bigger(ph.src, 1280), credit: ph.title, page: (ph as any).page || core.wikiPage(ph.title) } });
       t.edit(E => core.logAct(E, me, 'changed the cover photo', ph.title));
       router.back();
     } catch (e: any) { Alert.alert(e.message); setBusy(false); }

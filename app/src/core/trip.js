@@ -154,7 +154,10 @@ export const personName = m => m.name || (m.email || '').split('@')[0] || 'Tripm
 
 /* ---------- photos (Wikipedia via /api/photo) ---------- */
 export const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
-export const bigger = (src, w) => (src ? src.replace(/\/(\d+)px-/, `/${w}px-`) : src);
+/** A Wikimedia photo at another width. Wikimedia only serves its standard widths (any other gives an error), so the
+ *  width is rounded up to one of them. Photos from elsewhere are left as they are. */
+const WIKI_WIDTHS = [60, 120, 250, 330, 500, 960, 1280, 1920];
+export const bigger = (src, w) => (src && /\/\d+px-/.test(src) ? src.replace(/\/(\d+)px-/, `/${WIKI_WIDTHS.find(x => x >= w) || 1920}px-`) : src);
 const NO_PHOTO = new Set(['flight', 'transfer', 'car', 'note', 'info']);
 export const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
 export const photoName = (T, s) => { const p = T.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };

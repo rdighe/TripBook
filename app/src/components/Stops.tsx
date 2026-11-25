@@ -9,13 +9,32 @@ import { Card, Icon, Photo, Pill, tap } from './ui';
 
 const KIND_ICON: Record<string, string> = { flight: 'airplane', lodging: 'bed.double.fill', car: 'car.fill', transfer: 'bus.fill', activity: 'ticket.fill', safari: 'binoculars.fill', food: 'fork.knife', garden: 'leaf.fill', idea: 'lightbulb.fill', info: 'info.circle.fill', place: 'mappin', sight: 'mappin', note: 'note.text', photo: 'camera.fill' };
 
+/** A stop's photo, as it fits the stop: a place shows itself, a stay its lodging, a flight its destination (or, when
+ *  there's no photo of it, an airplane tile with the route). Fills its box; nothing for notes. */
+export function StopPhoto({ T, E, di, s, w = 400, codes = true }: { T: any; E: any; di: number; s: any; w?: number; codes?: boolean }) {
+  const subj = core.photoSubject(T, E, di, s), ph = usePhoto(subj?.name || null, subj?.near || null);
+  if (ph) return <Photo src={core.bigger(ph.src, w)} style={StyleSheet.absoluteFill} radius={0} />;
+  if (s.type !== 'flight') return null;
+  const f = core.stopFlight(T, E, di, s);
+  return (
+    <View style={[StyleSheet.absoluteFill, st.flightArt]}>
+      <Icon name="airplane" size={w >= 400 ? 34 : 24} color="rgba(255,255,255,.95)" />
+      {codes && f?.from && f.to ? <Text style={st.flightArtText}>{f.from} → {f.to}</Text> : null}
+    </View>
+  );
+}
+export function StopThumb({ T, E, di, s, size = 76 }: { T: any; E: any; di: number; s: any; size?: number }) {
+  if (!core.photoSubject(T, E, di, s) && s.type !== 'flight') return null;
+  return <View style={{ width: size, height: size, borderRadius: 14, overflow: 'hidden' }}><StopPhoto T={T} E={E} di={di} s={s} w={250} codes={false} /></View>;
+}
+
 export function PlaceThumb({ name, near, size = 76 }: { name: string | null; near: any; size?: number }) {
   const p = usePhoto(name, near);
   if (!p) return null;
   return <Photo src={p.src} style={{ width: size, height: size }} radius={14} />;
 }
 
-export function StopCard({ T, s, d, res: r, me, shared, canEdit, onPress, onLongPress, onAdopt }: { T: any; s: any; d: any; res?: any; me: string; shared: boolean; canEdit: boolean; onPress: () => void; onLongPress?: () => void; onAdopt?: () => void }) {
+export function StopCard({ T, E, s, d, res: r, me, shared, canEdit, onPress, onLongPress, onAdopt }: { T: any; E: any; s: any; d: any; res?: any; me: string; shared: boolean; canEdit: boolean; onPress: () => void; onLongPress?: () => void; onAdopt?: () => void }) {
   const c = useColors(), sug = s.status === 'claude';
   if (core.isLodgePill(s)) return (
     <Pressable onPress={onPress} onLongPress={onLongPress} style={({ pressed }) => [st.lodge, { backgroundColor: c.purpleSoft, opacity: pressed ? 0.8 : 1 }]}>
@@ -24,7 +43,6 @@ export function StopCard({ T, s, d, res: r, me, shared, canEdit, onPress, onLong
       <Text style={[type.caps, { color: c.purple }]}>{/^check out/i.test(s.title) ? 'Check out' : 'Check in'}</Text>
     </Pressable>
   );
-  const p = core.posOf(T, s), near = p && !p.world ? p : null;
   const marker = sug ? <View style={[st.marker, { backgroundColor: c.coral }]}><Icon name="sparkles" size={11} color="#fff" /></View>
     : s._n ? <View style={[st.marker, { backgroundColor: d.color }]}><Text style={st.markerText}>{s._n}</Text></View>
     : <View style={[st.marker, { backgroundColor: c.pill }]}><Icon name={KIND_ICON[s.type] || 'mappin'} size={11} color={c.ink2} /></View>;
@@ -43,7 +61,7 @@ export function StopCard({ T, s, d, res: r, me, shared, canEdit, onPress, onLong
         {s.user && s.by && s.by !== me && shared && !sug ? <Text style={[type.foot, { color: c.ink3 }]}>Added by {s.by}</Text> : null}
         {sug && canEdit && onAdopt ? <Pressable onPress={() => { tap(); onAdopt(); }} style={[st.adopt, { backgroundColor: c.pill }]}><Icon name="plus" size={13} color={c.ink} weight="bold" /><Text style={{ fontWeight: '700', color: c.ink }}>Add to day</Text></Pressable> : null}
       </View>
-      {core.wantsPhoto(s) ? <PlaceThumb name={core.photoName(T, s)} near={near} /> : null}
+      <StopThumb T={T} E={E} di={T.days.indexOf(d)} s={s} />
     </Card>
   );
 }
@@ -70,6 +88,8 @@ export function Leg({ L, onToggle }: { L: any; onToggle: () => void }) {
 }
 
 const st = StyleSheet.create({
+  flightArt: { backgroundColor: '#3b5bdb', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  flightArtText: { color: '#fff', fontSize: 15, fontWeight: '800', letterSpacing: 1 },
   card: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   marker: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginTop: -1 },
   markerText: { color: '#fff', fontWeight: '800', fontSize: 12 },

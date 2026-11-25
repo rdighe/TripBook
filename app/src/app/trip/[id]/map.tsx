@@ -116,7 +116,8 @@ function StoryCard({ T, E, di, s, color, on, next, onPress }: { T: any; E: any; 
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.card, { backgroundColor: c.paper, transform: [{ scale: pressed ? 0.98 : on ? 1 : 0.96 }], opacity: on ? 1 : 0.92 }]}>
       <View style={{ height: 150, backgroundColor: c.pill }}>
-        {ph ? <Photo src={core.bigger(ph.src, 640)} style={StyleSheet.absoluteFill} radius={0} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={core.isLodgePill(s) ? 'bed.double.fill' : s.type === 'note' ? 'note.text' : 'mappin.and.ellipse'} size={30} color={c.ink3} /></View>}
+        {ph ? <Photo src={core.bigger(ph.src, 640)} style={StyleSheet.absoluteFill} radius={0} /> : f ? <View style={{ flex: 1, backgroundColor: '#3b5bdb', alignItems: 'center', justifyContent: 'center', paddingBottom: 30 }}><Icon name="airplane" size={40} color="rgba(255,255,255,.95)" /></View>
+          : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={core.isLodgePill(s) ? 'bed.double.fill' : s.type === 'note' ? 'note.text' : 'mappin.and.ellipse'} size={30} color={c.ink3} /></View>}
         <View style={[st.num, { backgroundColor: color }]}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>{s._n || '•'}</Text></View>
         {f?.from && f.to ? <View style={st.route}><Text style={st.routeCode}>{f.from}</Text><Icon name="airplane" size={16} color="#fff" /><Text style={st.routeCode}>{f.to}</Text></View> : null}
         {s.time ? <View style={st.time}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{s.time}</Text></View> : null}

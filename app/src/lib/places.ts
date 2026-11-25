@@ -1,12 +1,13 @@
-// Place photos (Wikipedia, through the TripBook server's /api/photo) and real travel times between stops
+// Place photos (through the TripBook server's /api/place-photo: Wikipedia, then Wikimedia Commons photos taken nearby,
+// then Google Places) and real travel times between stops
 // (OpenStreetMap routing), cached on the phone like the website caches them. Both are best effort.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { kv } from './storage';
-import { legKey, photoKey, pickPhoto } from '../core/trip';
+import { legKey, photoKey } from '../core/trip';
 
-type Photo = { src: string; title: string; desc?: string } | null;
-const PHOTOS: Record<string, Photo> = kv.get('tb:photos2', {});
+type Photo = { src: string; title: string; desc?: string; credit?: string; page?: string; from?: string } | null;
+const PHOTOS: Record<string, Photo> = kv.get('tb:photos3', {});
 const photoQ: { k: string; name: string; near: any; size: number; res: (p: Photo) => void }[] = [];
 let photoBusy = 0, savePhotosT: any = null;
 
@@ -18,8 +19,8 @@ function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length) {
     const job = photoQ.shift()!; photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
-    api<{ pages: any[] }>(`/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`)
-      .then(j => { PHOTOS[job.k] = pickPhoto(j.pages, job.name, job.near); clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos2', PHOTOS), 500); job.res(PHOTOS[job.k]); })
+    api<{ photo: Photo }>(`/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`)
+      .then(j => { PHOTOS[job.k] = j.photo || null; clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos3', PHOTOS), 500); job.res(PHOTOS[job.k]); })
       .catch(() => job.res(null))
       .finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
