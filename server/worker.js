@@ -4,7 +4,7 @@
 //   - stores trips, tripmates, invites and each device's changes (api.js, D1),
 //   - keeps the original password-trip sync working (legacy.js) until that page is retired.
 import { legacySync, cors } from './legacy.js';
-import { googleStart, googleCallback, appleSignIn } from './auth.js';
+import { googleStart, googleCallback, appleSignIn, reviewSignIn } from './auth.js';
 import { handleApi } from './api.js';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json',
@@ -56,6 +56,7 @@ async function route(req, env, url) {
       if (url.pathname === '/api/auth/google/start') return googleStart(req, env, url);
       if (url.pathname === '/api/auth/google/callback') return googleCallback(req, env, url);
       if (url.pathname === '/api/auth/apple' && req.method === 'POST') return appleSignIn(req, env);
+      if (url.pathname === '/api/auth/review' && req.method === 'POST') return reviewSignIn(req, env);
       if (url.pathname.startsWith('/api/')) return handleApi(req, env, url);
       return serveStatic(req, env, url);
     } catch (e) {

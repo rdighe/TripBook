@@ -3,7 +3,8 @@
 import { router } from 'expo-router';
 import { getSession, saveSession } from './session';
 
-export const SERVER = 'https://tripbook.rohandighe1.workers.dev';
+// A development build can point at a local server (`wrangler dev`): EXPO_PUBLIC_TRIPBOOK_SERVER=http://127.0.0.1:8787.
+export const SERVER = (__DEV__ && process.env.EXPO_PUBLIC_TRIPBOOK_SERVER) || 'https://tripbook.rohandighe1.workers.dev';
 export class ApiError extends Error { status = 0; waitlist = false; }
 
 export const authHeader = () => { const s = getSession(); return s?.token ? 'Bearer ' + s.token : ''; };

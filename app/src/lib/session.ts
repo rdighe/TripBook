@@ -17,6 +17,8 @@ const emit = () => subs.forEach(f => f());
 export async function loadSession() {
   if (loaded) return current;
   try { const v = await store.getItemAsync(KEY); current = v ? JSON.parse(v) : null; } catch { current = null; }
+  // Development builds only (screenshots against a local server): start signed in as EXPO_PUBLIC_DEMO_TOKEN.
+  if (__DEV__ && process.env.EXPO_PUBLIC_DEMO_TOKEN) current = { token: process.env.EXPO_PUBLIC_DEMO_TOKEN, email: 'demo@tripbook.local', name: 'Alex Morgan' };
   loaded = true; emit(); return current;
 }
 export async function saveSession(s: Session | null) {

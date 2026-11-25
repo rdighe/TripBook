@@ -6,6 +6,14 @@ const PRIVATE = new URLSearchParams(location.search).get('private') === '1';
 const EMBED = NATIVE && new URLSearchParams(location.search).get('embed') === '1';
 if (EMBED) document.body.classList.add('embed');
 const CAN_EDIT = ROLE !== 'viewer';
+/* Guideline 5.1.2(i): before any trip data goes to a third-party AI service (Google Gemini), say so and get a yes.
+   The answer is remembered on this device; declining just cancels the request. */
+async function aiConsent() {
+  try { if (localStorage.getItem('tb:ai-consent') === '1') return true; } catch {}
+  const ok = confirm('Share trip details with Google Gemini?\n\nThe assistant sends your question, a summary of this trip (days, places, bookings, notes) and any confirmation you upload to Google’s Gemini service to answer you. It is not used for ads, and Google does not use it to train its models. Nothing is sent unless you agree. You can read more in the privacy policy.');
+  if (ok) { try { localStorage.setItem('tb:ai-consent', '1'); } catch {} }
+  return ok;
+}
 const store = {
   get(k, d) { try { const v = localStorage.getItem(`tb:${TRIP_ID}:` + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(`tb:${TRIP_ID}:` + k, JSON.stringify(v)); } catch {} }
@@ -527,6 +535,7 @@ async function dayMenu(di) {
 /* Ask the assistant for a few things to do on one day and add them to it as suggestions (with map pins when found). */
 async function suggestForDay(di) {
   const d = TRIP.days[di], near = dayStops(di).filter(s => s.status !== 'claude').map(s => posOf(s)?.name || s.title).slice(0, 6).join('; ');
+  if (!(await aiConsent())) return;
   toast('Asking TripBook assistant…');
   try {
     const r = await apiFetch(`/api/trips/${TRIP_ID}/assist`, { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', text: `Suggest 3 specific things to do on ${fmtShort(d.date)}${dayTitle(d) ? ' (' + dayTitle(d) + ')' : ''} that fit around what's already planned that day: ${near || 'nothing yet'}. Keep them close to those places. List each in places.` }] }) });
@@ -887,6 +896,7 @@ async function uploadFile(file, res) {
 }
 /* Read a booking confirmation (PDF, saved email or screenshot) with the assistant and return what it found. */
 async function readConfirmation(file) {
+  if (!(await aiConsent())) throw new Error('Reading confirmations needs the assistant. Turn it on to continue.');
   if (file.size > 15e6) throw new Error(`${file.name} is over 15 MB`);
   const type = file.type || (/\.eml$/i.test(file.name) ? 'message/rfc822' : /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
   const r = await fetch(`${API}/api/trips/${TRIP_ID}/extract?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': type }, body: file });
@@ -1119,6 +1129,7 @@ function vExplore() {
 }
 async function ask(q) {
   q = q.trim(); if (!q || asking) return;
+  if (!(await aiConsent())) return;
   chat.push({ role: 'user', text: q }); asking = true; store.set('chat', chat); if (view === 'explore') render();
   try { const r = await apiFetch(`/api/trips/${TRIP_ID}/assist`, { method: 'POST', body: JSON.stringify({ messages: chat.map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })) }) }); chat.push({ role: 'model', text: r.answer, places: r.places }); }
   catch (e) { chat.push({ role: 'model', text: e.message }); }

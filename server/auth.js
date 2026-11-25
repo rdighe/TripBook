@@ -176,3 +176,22 @@ export async function appleSignIn(req, env) {
   const user = await userFor(env, `apple:${p.sub}`, typeof p.email === 'string' ? p.email : '', name);
   return json({ token: await createSession(env.AUTH_SESSION_SECRET, `apple:${p.sub}`, user.email, user.name), email: user.email, name: user.name });
 }
+
+/* App Review sign-in. Apple's reviewers can't use a personal Google/Apple account here (new accounts wait for approval),
+   so a demo account can sign in with an email and password kept in Worker secrets: `wrangler secret put REVIEW_EMAIL` and
+   `wrangler secret put REVIEW_PASSWORD`. Without both secrets this does nothing. The account is always active. */
+const safeEqual = async (a, b) => {
+  const h = async x => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(String(x))));
+  const [x, y] = await Promise.all([h(a), h(b)]); let d = 0; for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i]; return d === 0;
+};
+export async function reviewSignIn(req, env) {
+  const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  if (!env.REVIEW_EMAIL || !env.REVIEW_PASSWORD || !env.AUTH_SESSION_SECRET) return json({ error: 'Not available' }, 404);
+  let body; try { body = await req.json(); } catch { return json({ error: 'Enter the email and password' }, 400); }
+  const okEmail = await safeEqual(String(body.email || '').trim().toLowerCase(), env.REVIEW_EMAIL.trim().toLowerCase());
+  const okPass = await safeEqual(body.password || '', env.REVIEW_PASSWORD);
+  if (!okEmail || !okPass) return json({ error: 'That email or password is not right' }, 401);
+  const user = await userFor(env, 'review:demo', env.REVIEW_EMAIL.trim().toLowerCase(), 'App Review');
+  if (user.status !== 'active') { await env.DB.prepare("UPDATE users SET status = 'active', decided = ? WHERE user_id = ?").bind(Date.now(), user.userId).run(); }
+  return json({ token: await createSession(env.AUTH_SESSION_SECRET, 'review:demo', user.email, user.name), email: user.email, name: user.name });
+}

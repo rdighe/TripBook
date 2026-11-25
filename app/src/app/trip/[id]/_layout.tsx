@@ -13,7 +13,7 @@ export default function TripLayout() {
   const { T, E, version } = useTrip(id);
   useEffect(() => { kv.set('tb:hasTrip', true); }, []);
   // Reminders before this trip's flights, transfers and check-ins, rescheduled as the plan changes.
-  useEffect(() => { if (!T) return; const t = setTimeout(() => scheduleReminders(buildReminders(T, E, id)).catch(() => {}), 1500); return () => clearTimeout(t); }, [T, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!T || (__DEV__ && process.env.EXPO_PUBLIC_DEMO_TOUR)) return; const t = setTimeout(() => scheduleReminders(buildReminders(T, E, id)).catch(() => {}), 1500); return () => clearTimeout(t); }, [T, version]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <TripId.Provider value={id}>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }}>

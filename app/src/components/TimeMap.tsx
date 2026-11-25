@@ -32,8 +32,10 @@ export function TimeMap({ id, T, E, version, height = 210 }: { id: string; T: an
   useEffect(() => {
     if (!cur) return;
     const tm = setTimeout(() => {
-      if (cur.p) map.current?.animateCamera({ center: ll(cur.p), zoom: dayPts.length > 1 ? 12 : 11 }, { duration: 500 });
-      else if (dayPts.length) map.current?.fitToCoordinates(dayPts.map(x => ll(x.p)), { edgePadding: { top: 40, bottom: 40, left: 40, right: 40 }, animated: true });
+      // A stop without a place (a flight, say) shows the nearest stop that has one, after it if there is one.
+      const near = cur.p || items.slice(sel + 1).find(x => x.p)?.p || items.slice(0, sel).reverse().find(x => x.p)?.p;
+      if (cur.p || !dayPts.length) { if (near) map.current?.animateCamera({ center: ll(near), zoom: dayPts.length > 1 ? 12 : 11 }, { duration: 500 }); }
+      else map.current?.fitToCoordinates(dayPts.map(x => ll(x.p)), { edgePadding: { top: 40, bottom: 40, left: 40, right: 40 }, animated: true });
     }, 60);
     return () => clearTimeout(tm);
   }, [sel, dayPts]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -46,7 +48,7 @@ export function TimeMap({ id, T, E, version, height = 210 }: { id: string; T: an
         style={[st.map, { height, backgroundColor: c.pill }]}>
         <MapView ref={map} style={StyleSheet.absoluteFill} pointerEvents="none" scrollEnabled={false} zoomEnabled={false} rotateEnabled={false} pitchEnabled={false}
           userInterfaceStyle={dark ? 'dark' : 'light'} showsPointsOfInterests={false} showsCompass={false}
-          initialRegion={cur?.p ? { ...ll(cur.p), latitudeDelta: 0.3, longitudeDelta: 0.3 } : undefined}>
+          initialRegion={(() => { const p = cur?.p || items.find(x => x.p)?.p; return p ? { ...ll(p), latitudeDelta: 0.3, longitudeDelta: 0.3 } : undefined; })()}>
           {dayPts.length > 1 ? <Polyline coordinates={dayPts.map(x => ll(x.p))} strokeColor={cur.d.color} strokeWidth={3} /> : null}
           {dayPts.map(x => { const on = x === cur; return (
             <Marker key={x.di + x.s.key + (on ? 's' : '')} coordinate={ll(x.p)} tracksViewChanges={false} anchor={{ x: 0.5, y: 0.5 }} zIndex={on ? 9 : 1}>

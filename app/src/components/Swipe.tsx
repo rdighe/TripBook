@@ -11,7 +11,7 @@ export function SwipeDelete({ children, onDelete, label = 'Delete', icon = 'tras
   const c = useColors(), ref = useRef<SwipeableMethods>(null);
   if (!enabled) return <>{children}</>;
   return (
-    <Swipeable ref={ref} friction={1.6} rightThreshold={40} overshootRight={false} dragOffsetFromRight={12}
+    <Swipeable ref={ref} friction={1.6} rightThreshold={40} overshootRight={false}
       onSwipeableWillOpen={() => tap()}
       renderRightActions={() => (
         <View style={st.wrap}>

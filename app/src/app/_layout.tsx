@@ -16,6 +16,7 @@ import { Icon } from '../components/ui';
 import { loadSession, useSession } from '../lib/session';
 import { kv } from '../lib/storage';
 import { applyThemePref, useColors, useDark } from '../lib/theme';
+import { startDemoTour } from '../lib/demoTour';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 applyThemePref();
@@ -33,7 +34,7 @@ export default function RootLayout() {
 
   useEffect(() => { loadSession(); }, []);
   const ready = session !== undefined && (migrated || !!session) && (fontsLoaded || !!fontError);
-  useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
+  useEffect(() => { if (ready) { SplashScreen.hideAsync().catch(() => {}); startDemoTour(); } }, [ready]);
 
   const unlock = useCallback(async () => {
     if (authing.current) return;

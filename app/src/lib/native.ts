@@ -5,7 +5,8 @@ import * as Notifications from 'expo-notifications';
 import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
+import { kv } from './storage';
 import { SERVER, authHeader } from './api';
 import type { Session } from './session';
 
@@ -35,6 +36,7 @@ export async function signInApple(): Promise<Session | null> {
 
 /** Replace the scheduled reminders with these (iOS keeps 64 pending; the soonest 60 are kept). */
 export async function scheduleReminders(items: { id: string; at: number; title: string; body: string }[]) {
+  if (__DEV__ && process.env.EXPO_PUBLIC_DEMO_TOUR) return; // the screenshot tour (lib/demoTour.ts): no permission prompt
   const perm = await Notifications.getPermissionsAsync();
   let granted = perm.granted;
   if (!granted && perm.canAskAgain) granted = (await Notifications.requestPermissionsAsync()).granted;
@@ -97,6 +99,7 @@ export async function uploadTripFile(tripId: string, f: Picked, res = '') {
 }
 /** Read a booking confirmation (PDF, saved email or screenshot) with the assistant; returns the bookings it found. */
 export async function readConfirmation(tripId: string, f: Picked): Promise<any[]> {
+  if (!(await aiConsent())) throw new Error('Reading confirmations uses the TripBook assistant. Agree to share with it to continue.');
   if (f.size > 15e6) throw new Error(`${f.name} is over 15 MB`);
   const mime = /\.eml$/i.test(f.name) ? 'message/rfc822' : f.mime;
   const j = await postFile(`/api/trips/${tripId}/extract?name=${encodeURIComponent(f.name)}`, { ...f, mime });
@@ -107,4 +110,13 @@ export async function readConfirmation(tripId: string, f: Picked): Promise<any[]
 export async function shareText(name: string, mime: string, text: string) {
   const uri = await writeTemp(name, text);
   await Sharing.shareAsync(uri, { mimeType: mime, dialogTitle: name, UTI: mime === 'text/calendar' ? 'public.calendar-event' : undefined });
+}
+
+/** App Store guideline 5.1.2(i): before trip details go to a third-party AI service (Google Gemini), say so and get a
+ *  yes. Asked once; the answer is kept on this phone. Declining just cancels what was asked. As web/app.js aiConsent. */
+export function aiConsent(): Promise<boolean> {
+  if (kv.get('tb:ai-consent', false)) return Promise.resolve(true);
+  return new Promise(ok => Alert.alert('Share trip details with Google Gemini?',
+    'The TripBook assistant sends your question, a summary of this trip (days, places, bookings and notes) and any confirmation you ask it to read to Google’s Gemini service to answer you. It isn’t used for ads. Nothing is sent unless you agree. The privacy policy has more.',
+    [{ text: 'Not now', style: 'cancel', onPress: () => ok(false) }, { text: 'Agree', onPress: () => { kv.set('tb:ai-consent', true); ok(true); } }]));
 }

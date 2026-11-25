@@ -3,7 +3,7 @@
 // as cards, each in a stack that opens), notes on a postcard, places to visit as polaroids, checklists with their
 // progress, and the documents. Mockups: https://claude.ai/artifact/Uz87f2EgwVjREvWxFccHU1
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, LayoutAnimation, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../../../../components/Text';
@@ -32,7 +32,9 @@ export const jumpToDay = (id: string, di: number) => { kv.set(`tb:${id}:jumpDay`
 export default function Overview() {
   const id = useTripId(), c = useColors(), insets = useSafeAreaInsets();
   const t = useTrip(id), { T, E, canEdit } = t, { files, reload } = useFiles(id);
-  const [refreshing, setRefreshing] = useState(false), [scrolled, setScrolled] = useState(false);
+  const [refreshing, setRefreshing] = useState(false), [scrolled, setScrolled] = useState(false), scrollRef = useRef<any>(null);
+  const { scroll: demoScroll } = useLocalSearchParams<{ scroll?: string }>();
+  useEffect(() => { if (__DEV__ && demoScroll) setTimeout(() => scrollRef.current?.scrollTo({ y: +demoScroll, animated: false }), 1500); }, [demoScroll]);
   useLegsVersion();
   useFocusEffect(useCallback(() => { t.store.pull(); reload(); }, [t.store, reload]));
 
@@ -49,7 +51,7 @@ export default function Overview() {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.ground }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 130 }} scrollEventThrottle={32}
+      <ScrollView ref={scrollRef} contentContainerStyle={{ paddingBottom: insets.bottom + 130 }} scrollEventThrottle={32}
         onScroll={e => setScrolled(e.nativeEvent.contentOffset.y > 240)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await t.store.load(); await reload(); setRefreshing(false); }} />}>
         <View style={[st.cover, { height: 300 + insets.top, backgroundColor: c.coralSoft }]}>

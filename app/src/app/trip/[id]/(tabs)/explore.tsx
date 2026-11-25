@@ -9,6 +9,7 @@ import { PlaceThumb } from '../../../../components/Stops';
 import { Button, Card, Icon, tap } from '../../../../components/ui';
 import * as core from '../../../../core/trip';
 import { api } from '../../../../lib/api';
+import { aiConsent } from '../../../../lib/native';
 import { addPlace, openStop } from '../../../../lib/nav';
 import { geocode } from '../../../../lib/places';
 import { kv } from '../../../../lib/storage';
@@ -29,6 +30,7 @@ export default function Explore() {
   const keep = (m: Msg[]) => { const v = m.slice(-30); setChat(v); kv.set(`tb:${id}:chat`, v); return v; };
   const ask = async (text: string) => {
     text = text.trim(); if (!text || asking) return;
+    if (!(await aiConsent())) return;
     tap(); setQ(''); const next = keep([...chat, { role: 'user', text }]); setAsking(true);
     setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80);
     try {

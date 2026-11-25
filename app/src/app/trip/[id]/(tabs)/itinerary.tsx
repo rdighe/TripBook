@@ -1,6 +1,6 @@
 // Itinerary: day chips, then each day with its heading and subheading, total travel, and its stops joined by travel
 // legs. Tap a stop to open it; hold one to move or remove it.
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { showMenu } from '../../../../components/Menu';
@@ -26,12 +26,13 @@ export default function Itinerary() {
   const legsV = useLegsVersion();
   const [ideas, setIdeas] = useState(() => kv.get(`tb:${id}:ideas`, true)), [chip, setChip] = useState(0), [modesV, setModesV] = useState(0);
   const scroll = useRef<any>(null), chips = useRef<any>(null), dayY = useRef<number[]>([]), chipX = useRef<number[]>([]), jumping = useRef(0);
-  const [reorder, setReorder] = useState<number | null>(null);
+  const [reorder, setReorder] = useState<number | null>(null), { day: dayParam } = useLocalSearchParams<{ day?: string }>();
   const [inset, setInset] = useState(() => kv.get('tb:mapInset', true)), [pending, setPending] = useState<number | null>(null);
   useFocusEffect(useCallback(() => {
     t.store.pull(); setIdeas(kv.get(`tb:${id}:ideas`, true));
     const j = kv.get<number | null>(`tb:${id}:jumpDay`, null); if (j != null) { kv.del(`tb:${id}:jumpDay`); setPending(j); }
-  }, [t.store, id]));
+    else if (dayParam != null) setPending(+dayParam);
+  }, [t.store, id, dayParam]));
   // A day asked for from the Overview's filmstrip: scroll there once the days are laid out.
   useEffect(() => {
     if (pending == null) return;
