@@ -3,9 +3,10 @@
 // as an expense. As web/app.js addResSheet. Opened with ?kind=…&from=import|flightview.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../../../components/Text';
 import { ChoiceRow, DateRow, Group, SheetBar, SwitchRow, TextRow, TimeRow } from '../../../components/Form';
+import { chooseSource } from '../../../components/Files';
 import { Button, Icon, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { api } from '../../../lib/api';
@@ -46,7 +47,7 @@ export default function AddReservation() {
       cur: b.currency && [local, 'USD'].includes(b.currency) ? b.currency : local, paid: b.paid !== false });
   };
   async function importFile() {
-    const src = await new Promise<'files' | 'photos' | null>(ok => ActionSheetIOS.showActionSheetWithOptions({ title: 'Fill in from a confirmation', options: ['Choose a PDF or saved email', 'Choose a screenshot', 'Cancel'], cancelButtonIndex: 2 }, i => ok(i === 0 ? 'files' : i === 1 ? 'photos' : null)));
+    const src = await chooseSource('Fill in from a confirmation', 'A PDF or a saved email (.eml)');
     if (!src) return;
     const fl = await pickFile(src, ['application/pdf', 'message/rfc822', 'image/*', 'public.email-message']).catch(() => null); if (!fl) return;
     setBusy(`Reading ${fl.name}…`); setFv(null);
@@ -116,7 +117,7 @@ export default function AddReservation() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.ground }}>
-      <SheetBar title="Add reservation" left="Cancel" right={fv ? undefined : 'Add'} onRight={save} busy={saving} />
+      <SheetBar title={({ flight: 'Add flight', lodging: 'Add stay' } as any)[f.kind] || 'Add reservation'} left="Cancel" right={fv ? undefined : 'Add'} onRight={save} busy={saving} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
         {box}
         {!fv ? <>

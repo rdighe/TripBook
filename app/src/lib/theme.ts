@@ -1,5 +1,14 @@
 // TripBook's palette (web/styles.css), as native colours. Light and dark follow the system.
-import { useColorScheme } from 'react-native';
+import { Appearance, useColorScheme } from 'react-native';
+import { kv } from './storage';
+
+/** Light, dark, or the phone's setting, chosen in the account menu or a trip's menu and kept on this phone. It switches the
+ *  whole app (maps, sheets and the status bar too), so useColorScheme below follows it. */
+export type ThemePref = 'system' | 'light' | 'dark';
+export const THEME_LABEL: Record<ThemePref, string> = { system: 'Match the phone', light: 'Light', dark: 'Dark' };
+export const getThemePref = () => kv.get<ThemePref>('tb:theme', 'system');
+export function setThemePref(p: ThemePref) { kv.set('tb:theme', p); Appearance.setColorScheme(p === 'system' ? 'unspecified' : p); }
+export function applyThemePref() { const p = getThemePref(); if (p !== 'system') Appearance.setColorScheme(p); }
 
 const light = {
   ground: '#f3f4f6', paper: '#ffffff', paper2: '#f7f8fa', pill: '#f0f1f4', pill2: '#e6e8ec',

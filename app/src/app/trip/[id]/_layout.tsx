@@ -19,8 +19,7 @@ export default function TripLayout() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.ground } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="map" options={{ presentation: 'fullScreenModal', animation: 'fade_from_bottom' }} />
-      <Stack.Screen name="add" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.7, 1], sheetGrabberVisible: true }} />
-      {['res', 'add-res', 'stop', 'place', 'expense', 'people', 'activity', 'files', 'cover', 'details'].map(n => <Stack.Screen key={n} name={n} options={{ presentation: 'pageSheet' }} />)}
+      {['add', 'res', 'add-res', 'stop', 'place', 'expense', 'people', 'activity', 'files', 'cover', 'details'].map(n => <Stack.Screen key={n} name={n} options={{ presentation: 'pageSheet' }} />)}
     </Stack>
     </TripId.Provider>
   );

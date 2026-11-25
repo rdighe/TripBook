@@ -4,7 +4,7 @@ import { SvgXml } from 'react-native-svg';
 import { LOGO_SVG } from '../components/logoSvg';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActionSheetIOS, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteSketch } from '../components/RouteSketch';
@@ -13,7 +13,9 @@ import { bigger, daysUntil, fmtRange } from '../core/trip';
 import { api, authHeader, SERVER } from '../lib/api';
 import { saveSession, useSession } from '../lib/session';
 import { kv } from '../lib/storage';
-import { type, useColors } from '../lib/theme';
+import { getThemePref, THEME_LABEL, type, useColors } from '../lib/theme';
+import { appearanceMenu, showMenu } from '../components/Menu';
+import { SwipeDelete } from '../components/Swipe';
 
 type TripRow = { id: string; title: string; start: string; end: string; role: string; members: any[]; cover?: { url?: string }; route?: [number, number][] };
 
@@ -38,22 +40,26 @@ export default function Trips() {
   const up = (trips || []).filter(t => t.end >= today).sort((a, b) => a.start.localeCompare(b.start));
   const past = (trips || []).filter(t => t.end < today).sort((a, b) => b.start.localeCompare(a.start));
 
-  const account = () => {
-    tap();
-    const items = [['Go to FlightView', 'fv'], ...(me?.admin ? [['Members', 'members']] : []), ['Join a trip with a link', 'join'], ['Sign out', 'out'], ['Delete account', 'del'], ['Cancel', 'cancel']];
-    ActionSheetIOS.showActionSheetWithOptions({ title: session?.name || session?.email, message: me?.admin && waiting ? `${waiting} waiting for approval` : undefined,
-      options: items.map(i => i[0]), cancelButtonIndex: items.length - 1, destructiveButtonIndex: items.findIndex(i => i[1] === 'del') }, i => {
-      const a = items[i]?.[1];
-      if (a === 'fv') Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'));
-      if (a === 'members') router.push('/members');
-      if (a === 'join') Alert.prompt('Join a trip', 'Paste the invite link a tripmate sent you.', v => { const code = (v || '').trim().split('/').pop(); if (code && /^[a-f0-9]{8,40}$/.test(code)) router.push(`/join/${code}`); });
-      if (a === 'out') saveSession(null).then(() => router.replace('/signin'));
-      if (a === 'del') Alert.alert('Delete your TripBook account?', 'Trips only you are on are deleted. Trips you share stay with your tripmates.', [{ text: 'Cancel', style: 'cancel' },
-        { text: 'Delete account', style: 'destructive', onPress: async () => {
-          try { await fetch(SERVER + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {}
-          kv.del('tb:c:trips'); await saveSession(null); router.replace('/signin');
-        } }]);
-    });
+  const account = () => showMenu({ title: session?.name || session?.email, message: me?.admin && waiting ? `${waiting} waiting for approval` : session?.name ? session?.email : undefined, items: [
+    { label: 'Go to FlightView', sub: 'Your flights, live', icon: 'airplane', color: '#D9472F', onPress: () => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/')) },
+    { label: 'Appearance', sub: THEME_LABEL[getThemePref()], icon: 'circle.lefthalf.filled', color: c.purple, onPress: appearanceMenu },
+    me?.admin ? { label: 'Members', sub: waiting ? `${waiting} waiting for approval` : 'Who can use TripBook and FlightView', icon: 'person.badge.key.fill', color: c.blue, onPress: () => router.push('/members') } : null,
+    { label: 'Join a trip with a link', icon: 'link', color: '#0b7285', onPress: () => Alert.prompt('Join a trip', 'Paste the invite link a tripmate sent you.', v => { const code = (v || '').trim().split('/').pop(); if (code && /^[a-f0-9]{8,40}$/.test(code)) router.push(`/join/${code}`); }) },
+    { header: 'Account' },
+    { label: 'Sign out', icon: 'rectangle.portrait.and.arrow.right', onPress: () => saveSession(null).then(() => router.replace('/signin')) },
+    { label: 'Delete account', sub: 'Trips only you are on are deleted', icon: 'trash.fill', destructive: true, onPress: () => Alert.alert('Delete your TripBook account?', 'Trips only you are on are deleted. Trips you share stay with your tripmates.', [{ text: 'Cancel', style: 'cancel' },
+      { text: 'Delete account', style: 'destructive', onPress: async () => {
+        try { await fetch(SERVER + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {}
+        kv.del('tb:c:trips'); await saveSession(null); router.replace('/signin');
+      } }]) },
+  ] });
+  /** Leave a trip (or, as its owner, delete it) by swiping its card. */
+  const removeTrip = (t: TripRow) => {
+    const owner = t.role === 'owner';
+    Alert.alert(owner ? `Delete “${t.title}”?` : `Leave “${t.title}”?`, owner ? 'It is deleted for everyone on the trip. This can’t be undone.' : 'You can rejoin with an invite link.', [{ text: 'Cancel', style: 'cancel' },
+      { text: owner ? 'Delete trip' : 'Leave', style: 'destructive', onPress: async () => {
+        try { await api(owner ? `/api/trips/${t.id}` : `/api/trips/${t.id}/leave`, { method: owner ? 'DELETE' : 'POST' }); await load(); } catch (e: any) { Alert.alert(e.message); }
+      } }]);
   };
 
   return (
@@ -72,8 +78,8 @@ export default function Trips() {
         {err ? <Text style={{ color: c.ink2, paddingHorizontal: 20, marginBottom: 8 }}>{err}</Text> : null}
         <Text style={[type.l, st.h, { color: c.ink }]}>{up.length ? 'Upcoming trips' : 'Your trips'}</Text>
         {trips && !trips.length ? <View style={{ paddingHorizontal: 18 }}><Empty title="Where to next?" text="Plan a trip, or open an invite link from a friend." /></View> : null}
-        <View style={st.grid}>{up.map(t => <TripCard key={t.id} t={t} />)}</View>
-        {past.length ? <><Text style={[type.l, st.h, { color: c.ink, marginTop: 18 }]}>Past trips</Text><View style={st.grid}>{past.map(t => <TripCard key={t.id} t={t} />)}</View></> : null}
+        <View style={st.grid}>{up.map(t => <SwipeDelete key={t.id} radius={22} label={t.role === 'owner' ? 'Delete' : 'Leave'} icon={t.role === 'owner' ? 'trash.fill' : 'rectangle.portrait.and.arrow.right'} onDelete={() => removeTrip(t)}><TripCard t={t} /></SwipeDelete>)}</View>
+        {past.length ? <><Text style={[type.l, st.h, { color: c.ink, marginTop: 18 }]}>Past trips</Text><View style={st.grid}>{past.map(t => <SwipeDelete key={t.id} radius={22} label={t.role === 'owner' ? 'Delete' : 'Leave'} icon={t.role === 'owner' ? 'trash.fill' : 'rectangle.portrait.and.arrow.right'} onDelete={() => removeTrip(t)}><TripCard t={t} /></SwipeDelete>)}</View></> : null}
       </ScrollView>
       <View style={[st.fab, { bottom: insets.bottom + 16 }]} pointerEvents="box-none">
         <Pressable style={({ pressed }) => [st.fabBtn, { backgroundColor: c.black, opacity: pressed ? 0.85 : 1 }]} onPress={() => { tap(); router.push('/new-trip'); }} accessibilityRole="button">

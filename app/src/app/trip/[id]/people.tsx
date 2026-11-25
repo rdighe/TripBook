@@ -1,10 +1,11 @@
 // Tripmates and sharing: who is on the trip and what they can do (the owner can change it or remove them), and invite
 // links (to edit, or view only), sent with the share sheet. As web/app.js vPeople.
 import { useState } from 'react';
-import { ActionSheetIOS, Alert, Pressable, ScrollView, Share, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Share, View } from 'react-native';
 import { Text } from '../../../components/Text';
 import { Group, SheetBar } from '../../../components/Form';
-import { Avatar, Button, Icon, tap } from '../../../components/ui';
+import { showMenu } from '../../../components/Menu';
+import { Avatar, Button, Icon } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { api } from '../../../lib/api';
 import { type, useColors } from '../../../lib/theme';
@@ -19,16 +20,21 @@ export default function People() {
   if (!T) return null;
 
   const change = (m: Member) => {
-    tap();
-    const opts = [['Can edit', 'editor'], ['Can view', 'viewer'], ['Make owner', 'owner'], ['Remove from trip', 'remove']];
-    ActionSheetIOS.showActionSheetWithOptions({ title: core.personName(m), message: 'Change access', options: [...opts.map(o => o[0]), 'Cancel'], cancelButtonIndex: opts.length, destructiveButtonIndex: 3 }, async i => {
-      const a = opts[i]?.[1]; if (!a) return;
+    const act = async (a: string) => {
       try {
         if (a === 'remove') await api(`/api/trips/${id}/members/${m.id}`, { method: 'DELETE' });
         else await api(`/api/trips/${id}/members/${m.id}`, { method: 'PATCH', json: { role: a } });
         await t.store.load();
       } catch (e: any) { Alert.alert(e.message); }
-    });
+    };
+    showMenu({ title: core.personName(m), message: m.email, items: [
+      { header: 'Access' },
+      { label: 'Can edit', sub: 'Add and change places, bookings and expenses', icon: 'pencil', color: '#3b5bdb', checked: m.role === 'editor', onPress: () => act('editor') },
+      { label: 'Can view', sub: 'See the trip, change nothing', icon: 'eye', color: '#0b7285', checked: m.role === 'viewer', onPress: () => act('viewer') },
+      { label: 'Make owner', sub: 'They can manage tripmates and delete the trip', icon: 'crown.fill', color: '#b25e09', onPress: () => act('owner') },
+      { header: '' },
+      { label: 'Remove from trip', icon: 'person.fill.xmark', destructive: true, onPress: () => act('remove') },
+    ] });
   };
   const invite = async (r: 'editor' | 'viewer') => {
     setBusy(r);

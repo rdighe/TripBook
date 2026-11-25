@@ -10,13 +10,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, View } from 'react-native';
 import { FONTS, Text } from '../components/Text';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { MenuHost } from '../components/Menu';
 import { SessionMigration } from '../components/SessionMigration';
 import { Icon } from '../components/ui';
 import { loadSession, useSession } from '../lib/session';
 import { kv } from '../lib/storage';
-import { useColors, useDark } from '../lib/theme';
+import { applyThemePref, useColors, useDark } from '../lib/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+applyThemePref();
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
 });
@@ -70,6 +72,7 @@ export default function RootLayout() {
           <Stack.Screen name="viewer" options={{ presentation: 'pageSheet' }} />
         </Stack>
       )}
+      <MenuHost />
       {locked && (
         <View style={[StyleSheet.absoluteFill, { backgroundColor: c.ground, alignItems: 'center', justifyContent: 'center', gap: 18 }]}>
           <Icon name="lock.fill" size={34} color={c.ink3} />

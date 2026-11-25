@@ -1,6 +1,7 @@
 // Tickets and files: the trip's own tickets (docs) and what tripmates uploaded, opened from the phone's copy when
 // there is one; plus "Attach a file" (from Files or Photos), for the whole trip, a booking or a stop.
-import { ActionSheetIOS, Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
+import { showMenu } from './Menu';
 import { useState } from 'react';
 import * as core from '../core/trip';
 import { openFile, pickFile, uploadTripFile } from '../lib/native';
@@ -10,9 +11,16 @@ import { tripStore } from '../lib/useTrip';
 import { MenuItem } from './Form';
 import { Icon } from './ui';
 
+/** Where a file comes from: Files (PDFs, saved emails, anything) or Photos (screenshots, boarding passes). null if cancelled. */
+export function chooseSource(title: string, sub = 'PDFs, saved emails and other documents'): Promise<'files' | 'photos' | null> {
+  return new Promise(ok => showMenu({ title, onCancel: () => ok(null), items: [
+    { label: 'Choose a file', sub, icon: 'doc.fill', color: '#3b5bdb', onPress: () => ok('files') },
+    { label: 'Choose a photo or screenshot', sub: 'From your photo library', icon: 'photo.on.rectangle', color: '#2b8a3e', onPress: () => ok('photos') },
+  ] }));
+}
+
 export async function attachFile(tripId: string, res = '', onBusy?: (b: boolean) => void) {
-  const from = await new Promise<'files' | 'photos' | null>(ok => ActionSheetIOS.showActionSheetWithOptions(
-    { title: 'Attach a file', options: ['Choose a file', 'Choose a photo or screenshot', 'Cancel'], cancelButtonIndex: 2 }, i => ok(i === 0 ? 'files' : i === 1 ? 'photos' : null)));
+  const from = await chooseSource('Attach a file');
   if (!from) return;
   const f = await pickFile(from).catch(() => null); if (!f) return;
   onBusy?.(true);

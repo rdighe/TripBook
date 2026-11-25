@@ -1,6 +1,7 @@
 // Opening a trip's sheets, and the "Add to the trip" menu (the black + button).
 import { router } from 'expo-router';
-import { ActionSheetIOS, Alert } from 'react-native';
+import { Alert } from 'react-native';
+import { showMenu } from '../components/Menu';
 import { attachFile } from '../components/Files';
 import * as core from '../core/trip';
 import { tripStore } from './useTrip';
@@ -33,16 +34,16 @@ export function addTodo(id: string) {
   Alert.prompt('Add a to-do', undefined, v => { const t = (v || '').trim(); if (t) s.edit(E => core.addTodo(E, s.me, t, 'todo')); });
 }
 
-/** The + button: what can be added, as the website's add menu. `day` is the day in view (0 if none). */
-export function addMenu(id: string, day = 0) {
-  const opts: [string, () => void][] = [
-    ['Place', () => addPlace(id, 'day', day)],
-    ['Reservation', () => addRes(id)],
-    ['Import a confirmation', () => addRes(id, 'other', 'import')],
-    ['Expense', () => openExpense(id)],
-    ['Note', () => addNote(id, day)],
-    ['File', () => attachFile(id, '')],
-    ['To-do', () => addTodo(id)],
-  ];
-  ActionSheetIOS.showActionSheetWithOptions({ title: 'Add to trip', options: [...opts.map(o => o[0]), 'Cancel'], cancelButtonIndex: opts.length }, i => opts[i]?.[1]());
+/** The + button: everything that can be added to a trip. `day` is the day in view on the Itinerary (a place goes there by
+ *  default); from the Overview a place goes to Places to visit. */
+export function addMenu(id: string, day?: number) {
+  showMenu({ title: 'Add to trip', items: [
+    { label: 'Place', sub: day != null ? 'To this day, or to Places to visit' : 'To Places to visit, or to a day', icon: 'mappin.and.ellipse', color: '#f2543d', onPress: () => addPlace(id, day != null ? 'day' : 'places', day) },
+    { label: 'Reservation', sub: 'A restaurant, tour, show or activity', icon: 'ticket.fill', color: '#e8590c', onPress: () => addRes(id, 'activity') },
+    { label: 'Stay', sub: 'A hotel, lodge or rental', icon: 'bed.double.fill', color: '#6741d9', onPress: () => addRes(id, 'lodging') },
+    { label: 'Flight', sub: 'By hand, from a confirmation, or from FlightView', icon: 'airplane', color: '#3b5bdb', onPress: () => addRes(id, 'flight') },
+    { label: 'Expense', sub: 'What it cost and who paid', icon: 'creditcard.fill', color: '#2b8a3e', onPress: () => openExpense(id) },
+    { label: 'File', sub: 'A boarding pass, voucher or screenshot', icon: 'paperclip', color: '#0b7285', onPress: () => attachFile(id, '') },
+    { label: 'To-do', sub: 'Something to sort out before you go', icon: 'checklist', color: '#b25e09', onPress: () => addTodo(id) },
+  ] });
 }

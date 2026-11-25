@@ -2,7 +2,10 @@
 // legs. Tap a stop to open it; hold one to move or remove it.
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { showMenu } from '../../../../components/Menu';
+import { ReorderList } from '../../../../components/Reorder';
+import { SwipeDelete } from '../../../../components/Swipe';
 import { Text, TextInput } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Leg, StopCard } from '../../../../components/Stops';
@@ -23,6 +26,7 @@ export default function Itinerary() {
   const legsV = useLegsVersion();
   const [ideas, setIdeas] = useState(() => kv.get(`tb:${id}:ideas`, true)), [chip, setChip] = useState(0), [modesV, setModesV] = useState(0);
   const scroll = useRef<any>(null), chips = useRef<any>(null), dayY = useRef<number[]>([]), chipX = useRef<number[]>([]), jumping = useRef(0);
+  const [reorder, setReorder] = useState<number | null>(null);
   const [inset, setInset] = useState(() => kv.get('tb:mapInset', true)), [pending, setPending] = useState<number | null>(null);
   useFocusEffect(useCallback(() => {
     t.store.pull(); setIdeas(kv.get(`tb:${id}:ideas`, true));
@@ -70,34 +74,23 @@ export default function Itinerary() {
     let cur = 0; dayY.current.forEach((dy, i) => { if (dy - 30 <= y) cur = i; });
     if (cur !== chip) { setChip(cur); chips.current?.scrollTo({ x: Math.max(0, (chipX.current[cur] || 0) - 120), animated: true }); }
   };
-  const stopMenu = (di: number, s: any, i: number, n: number) => {
-    if (!canEdit) return;
-    tap();
-    const opts = [...(i > 0 ? ['Move earlier'] : []), ...(i < n - 1 ? ['Move later'] : []), 'Edit', s.status === 'claude' ? 'Hide suggestion' : 'Remove from this day', 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: s.title, options: opts, cancelButtonIndex: opts.length - 1, destructiveButtonIndex: opts.length - 2 }, k => {
-      const o = opts[k], all = core.dayStops(T, E, di), from = all.findIndex((x: any) => x.key === s.key);
-      if (o === 'Move earlier' || o === 'Move later') {
-        // Move past the next visible stop (suggestions may be hidden).
-        const vis = days[di].list, j = vis.findIndex((x: any) => x.key === s.key), other = vis[o === 'Move earlier' ? j - 1 : j + 1];
-        const to = all.findIndex((x: any) => x.key === other.key);
-        t.edit(E => core.moveStop(T, E, me, di, from, to));
-      }
-      if (o === 'Edit') nav.openStop(id, di, s.key);
-      if (o === 'Hide suggestion' || o === 'Remove from this day') t.edit(E => core.deleteStop(T, E, me, di, s));
-    });
+  /** Move a stop to another place among the day's visible stops (suggestions may be hidden). */
+  const moveVisible = (di: number, from: number, to: number) => {
+    const vis = days[di].list, all = core.dayStops(T, E, di);
+    t.edit(E => core.moveStop(T, E, me, di, all.findIndex((x: any) => x.key === vis[from].key), all.findIndex((x: any) => x.key === vis[to].key)));
   };
+  const startReorder = (di: number) => { if (!canEdit || days[di].list.length < 2) return; tap(); setReorder(di); };
+  const removeStop = (di: number, s: any) => t.edit(E => core.deleteStop(T, E, me, di, s));
   const dayMenu = (di: number) => {
-    tap();
-    const url = core.dayRouteUrl(T, E, di);
-    const opts = ['Show on map', ...(url ? ['Open route in Google Maps'] : []), ...(canEdit ? ['Optimize route', 'Add a note', 'Suggest things to do'] : []), 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: core.fmtShort(T.days[di].date), options: opts, cancelButtonIndex: opts.length - 1 }, k => {
-      const o = opts[k];
-      if (o === 'Show on map') router.push({ pathname: '/trip/[id]/map', params: { id, day: String(di) } });
-      if (o === 'Open route in Google Maps') Linking.openURL(url);
-      if (o === 'Optimize route') optimize(di);
-      if (o === 'Add a note') addNote(di);
-      if (o === 'Suggest things to do') router.push(`/trip/${id}/explore`);
-    });
+    const url = core.dayRouteUrl(T, E, di), d = T.days[di];
+    showMenu({ title: core.dayLong(d.date), message: core.dayTitle(E, d) || undefined, items: [
+      { label: 'Show on map', icon: 'map.fill', color: c.blue, onPress: () => router.push({ pathname: '/trip/[id]/map', params: { id, day: String(di) } }) },
+      url ? { label: 'Open route in Google Maps', sub: 'Driving directions through the day', icon: 'arrow.triangle.turn.up.right.diamond.fill', color: '#2b8a3e', onPress: () => Linking.openURL(url) } : null,
+      canEdit && days[di].list.length > 1 ? { label: 'Reorder stops', sub: 'Or hold any stop', icon: 'arrow.up.arrow.down', color: c.purple, onPress: () => startReorder(di) } : null,
+      canEdit ? { label: 'Optimize route', sub: 'The shortest order for places without set times', icon: 'point.topleft.down.to.point.bottomright.curvepath', color: '#0b7285', onPress: () => optimize(di) } : null,
+      canEdit ? { label: 'Add a note', icon: 'note.text', color: '#b25e09', onPress: () => addNote(di) } : null,
+      canEdit ? { label: 'Suggest things to do', sub: 'Ask the TripBook assistant', icon: 'sparkles', color: c.coral, onPress: () => router.navigate(`/trip/${id}/explore`) } : null,
+    ] });
   };
   const optimize = (di: number) => {
     let r: any; t.edit(E => { r = core.optimizeDay(T, E, me, di); });
@@ -136,22 +129,36 @@ export default function Itinerary() {
             <View style={st.dayHead}>
               <View style={[st.dot, { backgroundColor: d.color }]} />
               <Text style={[type.xl, { color: c.ink, flex: 1 }]}>{core.dayLong(d.date)}</Text>
-              <Pressable onPress={() => dayMenu(di)} hitSlop={10} accessibilityLabel="Day options"><Icon name="ellipsis" size={20} color={c.ink2} /></Pressable>
+              {reorder === di ? <Pressable onPress={() => { tap(); setReorder(null); }} hitSlop={10} style={[st.done, { backgroundColor: c.black }]} accessibilityRole="button"><Text style={{ color: c.onBlack, fontWeight: '700' }}>Done</Text></Pressable>
+                : <Pressable onPress={() => dayMenu(di)} hitSlop={10} accessibilityLabel="Day options"><Icon name="ellipsis" size={20} color={c.ink2} /></Pressable>}
             </View>
             <DayTitle value={core.dayTitle(E, d)} editable={canEdit} onSave={v => t.edit(E => core.setDayTitle(E, me, d, v))} />
             {tm ? <View style={st.tools}>
               {canEdit ? <Pressable onPress={() => optimize(di)} hitSlop={6} style={st.toolBtn}><Icon name="point.topleft.down.to.point.bottomright.curvepath" size={14} color={c.blue} /><Text style={{ color: c.blue, fontWeight: '700' }}>Optimize route</Text></Pressable> : null}
               <Text style={[type.foot, { color: c.ink2 }]}>{canEdit ? '· ' : ''}{core.dur(tm)}, {core.dist(tk)}</Text>
             </View> : null}
-            {list.length ? list.map((s: any, i: number) => (
+            {reorder === di ? <>
+              <Text style={[type.foot, { color: c.ink2, marginBottom: 10 }]}>Hold a stop and drag it to a new place.</Text>
+              <ReorderList items={list} keyOf={(s: any) => s.key} onMove={(from, to) => moveVisible(di, from, to)}
+                renderRow={(s: any) => (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={[st.rmark, { backgroundColor: s.status === 'claude' ? c.coral : s._n ? d.color : c.pill }]}>{s._n ? <Text style={st.rnum}>{s._n}</Text> : <Icon name={s.status === 'claude' ? 'sparkles' : 'mappin'} size={11} color={s.status === 'claude' ? '#fff' : c.ink2} />}</View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontSize: 15.5, fontWeight: '600', color: c.ink }} numberOfLines={1}>{s.title}</Text>
+                      {s.time ? <Text style={{ fontSize: 12.5, color: c.ink2 }}>{s.time}</Text> : null}
+                    </View>
+                  </View>)} />
+            </> : list.length ? list.map((s: any, i: number) => (
               <View key={s.key}>
-                <StopCard T={T} E={E} s={s} d={d} res={s.res ? resById.get(s.res) : undefined} me={me} shared={shared} canEdit={canEdit}
-                  onPress={() => nav.openStop(id, di, s.key)} onLongPress={() => stopMenu(di, s, i, list.length)}
-                  onAdopt={() => t.edit(E => core.adoptSuggestion(T, E, me, di, s.key))} />
+                <SwipeDelete enabled={canEdit} label={s.status === 'claude' ? 'Hide' : 'Remove'} icon={s.status === 'claude' ? 'eye.slash' : 'trash.fill'} onDelete={() => removeStop(di, s)}>
+                  <StopCard T={T} E={E} s={s} d={d} res={s.res ? resById.get(s.res) : undefined} me={me} shared={shared} canEdit={canEdit}
+                    onPress={() => nav.openStop(id, di, s.key)} onLongPress={() => startReorder(di)}
+                    onAdopt={() => t.edit(E => core.adoptSuggestion(T, E, me, di, s.key))} />
+                </SwipeDelete>
                 {i < list.length - 1 ? <Leg L={legs[i]} onToggle={() => { const nx = list.slice(i + 1).find((x: any) => ideas || x.status !== 'claude'); setLegMode(id, `${s.key}|${nx.key}`, legs[i].mode === 'walk' ? 'car' : 'walk'); setModesV(v => v + 1); }} /> : null}
               </View>
             )) : <Text style={[type.sub, { color: c.ink3, paddingVertical: 8 }]}>Nothing planned yet. Add places, notes or bookings to this day.</Text>}
-            {canEdit ? <View style={st.addRow}>
+            {canEdit && reorder !== di ? <View style={st.addRow}>
               <Pressable onPress={() => { tap(); router.push({ pathname: '/trip/[id]/add', params: { id, to: 'day', day: String(di) } }); }} style={[st.addPlace, { backgroundColor: c.paper, borderColor: c.line }]}>
                 <Icon name="mappin" size={16} color={c.ink3} /><Text style={{ color: c.ink3, fontSize: 16 }}>Add a place</Text>
               </Pressable>
@@ -175,6 +182,9 @@ function DayTitle({ value, editable, onSave }: { value: string; editable: boolea
 
 const st = StyleSheet.create({
   head: { borderBottomWidth: StyleSheet.hairlineWidth, zIndex: 2 },
+  done: { paddingHorizontal: 14, height: 32, borderRadius: 16, justifyContent: 'center' },
+  rmark: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  rnum: { color: '#fff', fontWeight: '800', fontSize: 12 },
   titleRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 10, gap: 12 },
   chip: { paddingHorizontal: 14, height: 36, borderRadius: 18, justifyContent: 'center' },
   day: { paddingHorizontal: 16, paddingTop: 26 },

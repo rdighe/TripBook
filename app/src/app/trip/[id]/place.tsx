@@ -1,8 +1,9 @@
 // A saved place (Places to visit): photo, note, add it to a day, directions, remove. As web/app.js placeSheet.
 import { router, useLocalSearchParams } from 'expo-router';
-import { ActionSheetIOS, Alert, Linking, ScrollView, View } from 'react-native';
+import { Alert, Linking, ScrollView, View } from 'react-native';
 import { Text } from '../../../components/Text';
 import { Group, MenuItem, SheetBar } from '../../../components/Form';
+import { showMenu } from '../../../components/Menu';
 import * as core from '../../../core/trip';
 import { usePhoto } from '../../../lib/places';
 import { PhotoPicker } from '../../../components/PhotoPicker';
@@ -16,12 +17,8 @@ export default function Place() {
   const ph = usePhoto(p?.name || null, p && p.lat != null ? p : null);
   if (!T || !p) return <View style={{ flex: 1, backgroundColor: c.ground }}><SheetBar title="Saved place" /><Text style={{ color: c.ink3, padding: 22 }}>This place was removed.</Text></View>;
 
-  const toDay = () => {
-    const opts = [...T.days.map((d: any) => core.fmtShort(d.date)), 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: `Add ${p.name} to…`, options: opts, cancelButtonIndex: opts.length - 1 }, i => {
-      if (i >= T.days.length) return; t.edit(E => core.placeToDay(T, E, me, p, i)); router.back();
-    });
-  };
+  const toDay = () => showMenu({ title: `Add ${p.name} to…`, items: T.days.map((d: any, j: number) => ({ label: core.dayLong(d.date), sub: core.dayTitle(E, d) || undefined, icon: 'calendar', color: d.color,
+    onPress: () => { t.edit(E => core.placeToDay(T, E, me, p, j)); router.back(); } })) });
   const remove = () => Alert.alert(`Remove ${p.name}?`, 'From Places to visit, for everyone.', [{ text: 'Cancel', style: 'cancel' },
     { text: 'Remove', style: 'destructive', onPress: () => { t.edit(E => core.deletePlace(E, me, p)); router.back(); } }]);
 

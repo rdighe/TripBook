@@ -14,7 +14,8 @@ import { shareText } from '../../../../lib/native';
 import { getSession, saveSession } from '../../../../lib/session';
 import { kv } from '../../../../lib/storage';
 import { useFiles } from '../../../../lib/useFiles';
-import { type, useColors } from '../../../../lib/theme';
+import { getThemePref, THEME_LABEL, type, useColors } from '../../../../lib/theme';
+import { appearanceMenu } from '../../../../components/Menu';
 import { useTrip, useTripId } from '../../../../lib/useTrip';
 
 const PRIVACY_URL = 'https://foodscape.blog/travel/privacy.html';
@@ -51,7 +52,8 @@ export default function More() {
         <MenuItem icon="arrow.down.doc" label="Back up my changes" last onPress={() => share(shareText(`tripbook-${me.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify({ v: 2, by: me, edits: E })))} />
       </Group>
       <Group foot="Suggestions are the TripBook assistant’s ideas, shown in each day of the itinerary.">
-        <MenuItem icon={ideas ? 'eye.slash' : 'eye'} label={ideas ? 'Hide suggestions' : 'Show suggestions'} tint={c.ink} last onPress={() => { const v = !ideas; setIdeas(v); kv.set(`tb:${id}:ideas`, v); }} />
+        <MenuItem icon={ideas ? 'eye.slash' : 'eye'} label={ideas ? 'Hide suggestions' : 'Show suggestions'} tint={c.ink} onPress={() => { const v = !ideas; setIdeas(v); kv.set(`tb:${id}:ideas`, v); }} />
+        <MenuItem icon="circle.lefthalf.filled" label="Appearance" sub={THEME_LABEL[getThemePref()]} last onPress={appearanceMenu} />
       </Group>
       <Group>
         <MenuItem icon="rectangle.portrait.and.arrow.right" label="Leave trip" danger last={role !== 'owner'} onPress={leave} />

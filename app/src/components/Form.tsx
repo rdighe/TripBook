@@ -3,7 +3,8 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Pressable, StyleSheet, Switch, View, type TextInputProps } from 'react-native';
+import { showMenu } from './Menu';
+import { ActivityIndicator, Pressable, StyleSheet, Switch, View, type TextInputProps } from 'react-native';
 import { Text, TextInput } from './Text';
 import { type, useColors } from '../lib/theme';
 import { Icon, tap } from './ui';
@@ -60,12 +61,11 @@ export function TextRow({ label, last, multiline, ...p }: { label: string; last?
 }
 
 /** A choice from a short list, chosen in an action sheet. */
-export function ChoiceRow<T extends string>({ label, value, options, onChange, last, disabled }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; last?: boolean; disabled?: boolean }) {
+export function ChoiceRow<T extends string>({ label, value, options, onChange, last, disabled }: { label: string; value: T; options: { value: T; label: string; icon?: string }[]; onChange: (v: T) => void; last?: boolean; disabled?: boolean }) {
   const c = useColors(), cur = options.find(o => o.value === value);
   const open = () => {
     tap();
-    const labels = [...options.map(o => o.label), 'Cancel'];
-    ActionSheetIOS.showActionSheetWithOptions({ title: label, options: labels, cancelButtonIndex: labels.length - 1 }, i => { if (i < options.length) onChange(options[i].value); });
+    showMenu({ title: label, items: options.map(o => ({ label: o.label, icon: o.icon, checked: o.value === value, onPress: () => onChange(o.value) })) });
   };
   return (
     <Row label={label} last={last}>

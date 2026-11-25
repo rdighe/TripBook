@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, Button, Card, Icon, Pill, tap } from '../../../../components/ui';
 import * as core from '../../../../core/trip';
 import { openExpense } from '../../../../lib/nav';
+import { SwipeDelete } from '../../../../components/Swipe';
 import { type, useColors } from '../../../../lib/theme';
 import { useTrip, useTripId } from '../../../../lib/useTrip';
 
@@ -86,14 +87,15 @@ export default function Budget() {
           const cash = b.usd || b.zar ? core.usdOf(b, B.rate) : null, [ic, col] = (core.CATS as any)[b.cat] || core.CATS.Other, edit = b.user && canEdit;
           const sub = [b.cat, b.paidBy && `paid by ${b.paidBy}`, b.split?.length && b.split.length < people.length && `split with ${b.split.join(', ')}`, b.points && `${b.points.toLocaleString()} ${b.unit}`, b.note].filter(Boolean).join(' · ');
           return (
-            <Pressable key={b.id || i} disabled={!edit} onPress={() => { tap(); openExpense(id, b.id); }} style={({ pressed }) => [st.exp, { borderColor: c.line, opacity: pressed ? 0.6 : 1 }]}>
+            <SwipeDelete key={b.id || i} enabled={edit} radius={12} onDelete={() => t.edit(E => core.deleteExpense(E, me, b))}>
+            <Pressable disabled={!edit} onPress={() => { tap(); openExpense(id, b.id); }} style={({ pressed }) => [st.exp, { borderColor: c.line, backgroundColor: c.paper, opacity: pressed ? 0.6 : 1 }]}>
               <View style={[st.cbdg, { width: 40, height: 40, borderRadius: 20, backgroundColor: col + '1f' }]}><Icon name={ic} size={16} color={col} /></View>
               <View style={{ flex: 1, minWidth: 0 }}><Text style={[type.s, { color: c.ink }]}>{b.item}</Text><Text style={[type.foot, { color: c.ink2 }]}>{sub}</Text></View>
               <View style={{ alignItems: 'flex-end', gap: 3 }}>
                 <Text style={[st.amt, { color: c.ink }]}>{cash == null ? '—' : core.fUSD(cash)}</Text>
                 {b.status === 'owed' ? <Pill text="Owed" tone="due" /> : b.status === 'tbd' ? <Pill text="Not priced" /> : b.points && !cash ? <Pill text="Points" tone="ok" /> : null}
               </View>
-            </Pressable>); }) : <Text style={{ color: c.ink3 }}>No expenses yet.</Text>}
+            </Pressable></SwipeDelete>); }) : <Text style={{ color: c.ink3 }}>No expenses yet.</Text>}
       </Card>
 
       {Object.keys(B.pts).length ? <Card style={{ gap: 4 }}>

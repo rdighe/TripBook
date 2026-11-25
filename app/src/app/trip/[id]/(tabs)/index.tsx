@@ -5,7 +5,7 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, LayoutAnimation, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Alert, LayoutAnimation, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -19,7 +19,9 @@ import { openFile } from '../../../../lib/native';
 import { usePhoto, useLegsVersion } from '../../../../lib/places';
 import { kv } from '../../../../lib/storage';
 import { useFiles } from '../../../../lib/useFiles';
-import { type, useColors, useDark } from '../../../../lib/theme';
+import { getThemePref, THEME_LABEL, type, useColors, useDark } from '../../../../lib/theme';
+import { appearanceMenu, showMenu } from '../../../../components/Menu';
+import { SwipeDelete } from '../../../../components/Swipe';
 import { useTrip, useTripId } from '../../../../lib/useTrip';
 
 type TripT = ReturnType<typeof useTrip>;
@@ -36,12 +38,14 @@ export default function Overview() {
 
   if (!T) return <View style={{ flex: 1, backgroundColor: c.ground, padding: 24, paddingTop: insets.top + 60 }}>{t.error ? <Empty title="This trip can’t be opened" text={t.error} /> : <Text style={{ color: c.ink3 }}>Opening the trip…</Text>}</View>;
 
-  const tripMenu = () => {
-    tap();
-    const opts: [string, () => void][] = [['Tripmates and sharing', () => nav.openPeople(id)], ...(canEdit ? [['Change cover photo', () => nav.openCover(id)], ['Rename or change dates', () => nav.openDetails(id)]] as [string, () => void][] : []),
-      ['Activity', () => nav.openActivity(id)], ['Files', () => nav.openFiles(id)]];
-    ActionSheetIOS.showActionSheetWithOptions({ title: T.title, options: [...opts.map(o => o[0]), 'Cancel'], cancelButtonIndex: opts.length }, i => opts[i]?.[1]());
-  };
+  const tripMenu = () => showMenu({ title: T.title, message: core.fmtRange(T.start, T.end), items: [
+    { label: 'Tripmates and sharing', sub: `${t.members.length} on this trip`, icon: 'person.2.fill', color: c.blue, onPress: () => nav.openPeople(id) },
+    canEdit && { label: 'Change cover photo', icon: 'photo.on.rectangle', color: '#2b8a3e', onPress: () => nav.openCover(id) },
+    canEdit && { label: 'Rename or change dates', icon: 'pencil', color: '#b25e09', onPress: () => nav.openDetails(id) },
+    { label: 'Activity', sub: 'Who changed what', icon: 'clock.arrow.circlepath', color: '#0b7285', onPress: () => nav.openActivity(id) },
+    { label: 'Files', icon: 'paperclip', color: '#5f3dc4', onPress: () => nav.openFiles(id) },
+    { label: 'Appearance', sub: THEME_LABEL[getThemePref()], icon: 'circle.lefthalf.filled', color: c.purple, onPress: appearanceMenu },
+  ] });
 
   return (
     <View style={{ flex: 1, backgroundColor: c.ground }}>
@@ -84,7 +88,7 @@ export function Fabs({ id, canEdit, bottom, day }: { id: string; canEdit: boolea
     <View style={[st.fabs, { bottom }]} pointerEvents="box-none">
       <RoundButton icon="sparkles" tone="ai" size={52} label="Ask TripBook assistant" onPress={() => router.navigate(`/trip/${id}/explore`)} />
       <RoundButton icon="map.fill" size={52} label="Open the map" onPress={() => router.push({ pathname: '/trip/[id]/map', params: { id, ...(day != null ? { day: String(day) } : {}) } })} />
-      {canEdit ? <RoundButton icon="plus" tone="black" size={52} label="Add to the trip" onPress={() => nav.addMenu(id, day ?? 0)} /> : null}
+      {canEdit ? <RoundButton icon="plus" tone="black" size={52} label="Add to the trip" onPress={() => nav.addMenu(id, day)} /> : null}
     </View>
   );
 }
@@ -265,14 +269,18 @@ function Postcard({ t }: { t: TripT }) {
 
 /* ---------- places to visit ---------- */
 function Polaroids({ t }: { t: TripT }) {
-  const { width } = useWindowDimensions(), { E, me, canEdit, members, store } = t;
+  const c = useColors(), { width } = useWindowDimensions(), { E, me, canEdit, members, store } = t;
   if (!E.places.length) return <View style={{ paddingHorizontal: 16 }}><Empty text="Save places you might want to go. Add them to a day when you decide." /></View>;
   const w = (width - 18 * 2 - 14) / 2;
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, paddingHorizontal: 18, rowGap: 18 }}>
       {E.places.map((p: any, i: number) => <Polaroid key={p.id} p={p} w={w} rot={[-2, 1.5, 1, -1.5][i % 4]} sub={p.by && p.by !== me && members.length > 1 ? `Saved by ${p.by}` : p.addr?.split(',')[0] || ''}
         onPress={() => nav.openPlace(store.id, p.id)}
-        onLongPress={canEdit ? () => Alert.alert(p.name, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Remove from Places to visit', style: 'destructive', onPress: () => t.edit(E => core.deletePlace(E, me, p)) }]) : undefined} />)}
+        onLongPress={canEdit ? () => showMenu({ title: p.name, message: p.addr || undefined, items: [
+          { label: 'Add to a day', icon: 'calendar.badge.plus', color: c.blue, onPress: () => showMenu({ title: `Add ${p.name} to…`, items: t.T.days.map((d: any, j: number) => ({ label: core.dayLong(d.date), sub: core.dayTitle(E, d) || undefined, icon: 'calendar', color: d.color, onPress: () => t.edit(E => core.placeToDay(t.T, E, me, p, j)) })) }) },
+          { label: 'Open', icon: 'arrow.up.right.square', onPress: () => nav.openPlace(store.id, p.id) },
+          { label: 'Remove from Places to visit', icon: 'trash.fill', destructive: true, onPress: () => t.edit(E => core.deletePlace(E, me, p)) },
+        ] }) : undefined} />)}
     </View>
   );
 }
@@ -321,15 +329,15 @@ function Checklists({ t }: { t: TripT }) {
         </Pressable>
         {isOpen ? <View style={{ marginTop: 10 }}>
           {items.map((x: any) => { const dn = core.isDone(E, x.id), d = E.todoDone[x.id]; return (
-            <Pressable key={x.id} disabled={!canEdit} onPress={() => { tap(); t.edit(E => core.toggleTodo(E, me, x)); }}
-              onLongPress={x.by && canEdit ? () => Alert.alert(x.t, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => t.edit(E => core.deleteTodo(E, me, x)) }]) : undefined}
-              style={[st.todo, { borderColor: c.line }]} accessibilityRole="checkbox" accessibilityState={{ checked: dn }}>
+            <SwipeDelete key={x.id} enabled={!!x.by && canEdit} radius={12} onDelete={() => t.edit(E => core.deleteTodo(E, me, x))}>
+            <Pressable disabled={!canEdit} onPress={() => { tap(); t.edit(E => core.toggleTodo(E, me, x)); }}
+              style={[st.todo, { borderColor: c.line, backgroundColor: c.paper }]} accessibilityRole="checkbox" accessibilityState={{ checked: dn }}>
               <Icon name={dn ? 'checkmark.circle.fill' : 'circle'} size={24} color={dn ? color : c.ink3} />
               <View style={{ flex: 1 }}>
                 <Text style={[type.body, { color: dn ? c.ink3 : c.ink, textDecorationLine: dn ? 'line-through' : 'none' }]}>{x.t}</Text>
                 {d?.by && d.v ? <Text style={[type.foot, { color: c.ink3 }]}>Done by {d.by} · {core.ago(d.at)}</Text> : x.by ? <Text style={[type.foot, { color: c.ink3 }]}>Added by {x.by}</Text> : null}
               </View>
-            </Pressable>); })}
+            </Pressable></SwipeDelete>); })}
           {canEdit ? <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
             <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={add} placeholder={kind === 'packing' ? 'Add an item' : 'Add a to-do'} placeholderTextColor={c.ink3} returnKeyType="done" submitBehavior="submit"
               style={[st.field, { backgroundColor: c.paper2, color: c.ink, borderColor: c.line, flex: 1 }]} />
