@@ -3,7 +3,8 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActionSheetIOS, ActivityIndicator, Pressable, StyleSheet, Switch, View, type TextInputProps } from 'react-native';
+import { Text, TextInput } from './Text';
 import { type, useColors } from '../lib/theme';
 import { Icon, tap } from './ui';
 

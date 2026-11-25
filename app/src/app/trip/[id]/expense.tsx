@@ -2,7 +2,8 @@
 // between. As web/app.js expenseSheet. ?eid=… edits one.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Pressable, ScrollView, Text } from 'react-native';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView } from 'react-native';
+import { Text } from '../../../components/Text';
 import { ChoiceRow, Group, SheetBar, TextRow } from '../../../components/Form';
 import { Avatar, Button, Icon, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';

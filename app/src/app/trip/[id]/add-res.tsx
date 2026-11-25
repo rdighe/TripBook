@@ -3,7 +3,8 @@
 // as an expense. As web/app.js addResSheet. Opened with ?kind=…&from=import|flightview.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActionSheetIOS, ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../../../components/Text';
 import { ChoiceRow, DateRow, Group, SheetBar, SwitchRow, TextRow, TimeRow } from '../../../components/Form';
 import { Button, Icon, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';
@@ -14,13 +15,13 @@ import { reloadFiles } from '../../../lib/useFiles';
 import { type, useColors } from '../../../lib/theme';
 import { useTrip, useTripId } from '../../../lib/useTrip';
 
-type F = { kind: string; title: string; conf: string; date: string; time: string; until: string; untilTime: string; address: string; phone: string; details: string; amt: string; cur: string; paid: boolean; toDay: boolean };
+type F = { kind: string; title: string; from: string; to: string; conf: string; date: string; time: string; until: string; untilTime: string; address: string; phone: string; details: string; amt: string; cur: string; paid: boolean; toDay: boolean };
 
 export default function AddReservation() {
   const id = useTripId(), { kind = 'flight', from } = useLocalSearchParams<{ kind?: string; from?: string }>(), c = useColors();
   const t = useTrip(id), { T, E, me, members } = t;
   const local = T ? core.localCur(T, E) : 'USD', people = members.map(m => core.personName(m));
-  const [f, setF] = useState<F>({ kind, title: '', conf: '', date: T?.start || '', time: '', until: '', untilTime: '', address: '', phone: '', details: '', amt: '', cur: local, paid: true, toDay: true });
+  const [f, setF] = useState<F>({ kind, title: '', from: '', to: '', conf: '', date: T?.start || '', time: '', until: '', untilTime: '', address: '', phone: '', details: '', amt: '', cur: local, paid: true, toDay: true });
   const set = (p: Partial<F>) => setF(x => ({ ...x, ...p }));
   const [place, setPlace] = useState<Found | null>(null), [hits, setHits] = useState<Found[]>([]), [addrFocus, setAddrFocus] = useState(false);
   const [found, setFound] = useState<any[] | null>(null), [file, setFile] = useState<Picked | null>(null), [pick, setPick] = useState(0);
@@ -121,7 +122,9 @@ export default function AddReservation() {
         {!fv ? <>
           <Group>
             <ChoiceRow label="Type" value={f.kind} onChange={v => set({ kind: v })} options={Object.entries(core.RES_KINDS).map(([k, v]: any) => ({ value: k, label: v[2] }))} />
-            <TextRow label="Name" value={f.title} onChangeText={v => set({ title: v })} placeholder="Hotel, flight, restaurant" />
+            <TextRow label="Name" value={f.title} onChangeText={v => set({ title: v })} placeholder={f.kind === 'flight' ? 'Flight number, like UA 990' : 'Hotel, flight, restaurant'} />
+            {f.kind === 'flight' ? <TextRow label="From" value={f.from} onChangeText={v => set({ from: v.toUpperCase().slice(0, 3) })} placeholder="Airport code, like SFO" autoCapitalize="characters" autoCorrect={false} /> : null}
+            {f.kind === 'flight' ? <TextRow label="To" value={f.to} onChangeText={v => set({ to: v.toUpperCase().slice(0, 3) })} placeholder="Airport code, like CPT" autoCapitalize="characters" autoCorrect={false} /> : null}
             <TextRow label="Confirmation" value={f.conf} onChangeText={v => set({ conf: v })} autoCapitalize="characters" autoCorrect={false} last />
           </Group>
           <Group>

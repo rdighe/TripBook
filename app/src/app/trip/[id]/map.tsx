@@ -4,7 +4,8 @@
 // every route, saved places, and a card per day to pick one.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Text } from '../../../components/Text';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteSketch } from '../../../components/RouteSketch';
@@ -27,7 +28,8 @@ export default function TripMap() {
   const days = useMemo(() => (T ? T.days.map((d: any, i: number) => {
     const all = core.dayStops(T, E, i).filter((s: any) => s.status !== 'claude');
     const stops = all.map((s: any) => ({ s, p: core.posOf(T, s) })).filter((x: any) => x.p && !x.p.world);
-    return { d, i, stops, sum: core.daySummary(T, E, i, LEGS) };
+    const story = all.filter((s: any) => s.type !== 'note').map((s: any) => { const p = core.posOf(T, s); return { s, p: p && !p.world ? p : null }; });
+    return { d, i, stops, story, sum: core.daySummary(T, E, i, LEGS) };
   }) : []), [T, version, legsV]); // eslint-disable-line react-hooks/exhaustive-deps
   const cur = di >= 0 ? days[di] : null;
   const shown = cur ? [cur] : days;
@@ -47,12 +49,12 @@ export default function TripMap() {
 
   const focus = (i: number) => {
     setSel(i);
-    const y = cur?.stops[i]; if (y) map.current?.animateCamera({ center: ll(y.p), zoom: 14 }, { duration: 450 });
+    const y = cur?.story[i]; if (y?.p) map.current?.animateCamera({ center: ll(y.p), zoom: 14 }, { duration: 450 });
   };
   const pickDay = (i: number) => { tap(); setSel(0); setDi(i); };
   const modes = legModes(id);
   const travelAfter = (i: number) => {
-    if (!cur) return null; const a = cur.stops[i], b = cur.stops[i + 1]; if (!b) return null;
+    if (!cur) return null; const a = cur.story[i], b = cur.story[i + 1]; if (!b || !a.p || !b.p) return null;
     const L = core.legOf(T, a.s, b.s, { legs: LEGS, modes }); return L && !L.fly ? `${L.real ? '' : 'about '}${core.dur(L.m)} ${L.mode === 'walk' ? 'walk' : 'drive'} to ${b.s.title}` : null;
   };
 
@@ -61,10 +63,10 @@ export default function TripMap() {
       <MapView ref={map} style={StyleSheet.absoluteFill} userInterfaceStyle={dark ? 'dark' : 'light'} showsUserLocation={false} showsPointsOfInterests={false}>
         {shown.map((x: any) => x.stops.length > 1 ? <Polyline key={'r' + x.i} coordinates={x.stops.map((y: any) => ll(y.p))} strokeColor={x.d.color} strokeWidth={cur ? 4 : 3} lineDashPattern={cur ? undefined : [1]} /> : null)}
         {shown.flatMap((x: any) => x.stops.map((y: any, k: number) => {
-          const on = !!cur && k === sel;
+          const on = !!cur && cur.story[sel]?.s.key === y.s.key;
           return (
             <Marker key={`${x.i}${y.s.key}${on ? 's' : ''}`} coordinate={ll(y.p)} tracksViewChanges={false} zIndex={on ? 10 : 1} anchor={{ x: 0.5, y: 0.5 }}
-              onPress={() => { if (!cur) return pickDay(x.i); tap(); setSel(k); list.current?.scrollToIndex({ index: k, animated: true }); }}>
+              onPress={() => { if (!cur) return pickDay(x.i); tap(); const j = cur.story.findIndex((z: any) => z.s.key === y.s.key); setSel(j); list.current?.scrollToIndex({ index: j, animated: true }); }}>
               <View style={[st.pin, { backgroundColor: x.d.color }, on && st.pinOn]}><Text style={[st.pinText, on && { fontSize: 16 }]}>{y.s._n || '•'}</Text></View>
             </Marker>);
         }))}
@@ -85,12 +87,12 @@ export default function TripMap() {
       </View>
 
       <View style={[st.bottom, { bottom: insets.bottom + 12 }]} pointerEvents="box-none">
-        {cur ? (cur.stops.length ? <FlatList ref={list} data={cur.stops} horizontal showsHorizontalScrollIndicator={false} keyExtractor={(y: any) => y.s.key}
+        {cur ? (cur.story.length ? <FlatList ref={list} data={cur.story} horizontal showsHorizontalScrollIndicator={false} keyExtractor={(y: any) => y.s.key}
             contentContainerStyle={{ paddingHorizontal: (width - CARD) / 2, gap: GAP }} snapToInterval={CARD + GAP} decelerationRate="fast"
             getItemLayout={(_, i) => ({ length: CARD + GAP, offset: (CARD + GAP) * i, index: i })}
-            onMomentumScrollEnd={e => focus(Math.max(0, Math.min(cur.stops.length - 1, Math.round(e.nativeEvent.contentOffset.x / (CARD + GAP)))))}
-            renderItem={({ item: y, index: k }: any) => <StoryCard T={T} E={E} s={y.s} color={cur.d.color} on={k === sel} next={travelAfter(k)} onPress={() => openStop(id, cur.i, y.s.key)} />} />
-          : <View style={[st.empty, { backgroundColor: c.paper }]}><Text style={{ color: c.ink2 }}>No places with a location on this day yet.</Text></View>)
+            onMomentumScrollEnd={e => focus(Math.max(0, Math.min(cur.story.length - 1, Math.round(e.nativeEvent.contentOffset.x / (CARD + GAP)))))}
+            renderItem={({ item: y, index: k }: any) => <StoryCard T={T} E={E} di={cur.i} s={y.s} color={cur.d.color} on={k === sel} next={travelAfter(k)} onPress={() => openStop(id, cur.i, y.s.key)} />} />
+          : <View style={[st.empty, { backgroundColor: c.paper }]}><Text style={{ color: c.ink2 }}>Nothing planned on this day yet.</Text></View>)
           : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}>
               {days.map((x: any) => <DayStory key={x.i} T={T} E={E} x={x} onPress={() => pickDay(x.i)} />)}
             </ScrollView>}
@@ -107,15 +109,16 @@ export default function TripMap() {
 }
 
 /** One stop's card in a day's story. */
-function StoryCard({ T, E, s, color, on, next, onPress }: { T: any; E: any; s: any; color: string; on: boolean; next: string | null; onPress: () => void }) {
+function StoryCard({ T, E, di, s, color, on, next, onPress }: { T: any; E: any; di: number; s: any; color: string; on: boolean; next: string | null; onPress: () => void }) {
   const c = useColors(), p = core.posOf(T, s), name = core.isLodgePill(s) ? core.lodgeName(s) : core.photoName(T, s);
-  const ph = usePhoto(core.wantsPhoto(s) || core.isLodgePill(s) ? name : null, p && !p.world ? p : null);
+  const subj = core.photoSubject(T, E, di, s), ph = usePhoto(subj?.name || null, subj?.near || null), f = s.type === 'flight' ? core.flightInfo(s) : null;
   const r = s.res ? core.allReservations(T, E).find((x: any) => x.id === s.res) : null, tag = core.tagFrom(ph?.desc);
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.card, { backgroundColor: c.paper, transform: [{ scale: pressed ? 0.98 : on ? 1 : 0.96 }], opacity: on ? 1 : 0.92 }]}>
       <View style={{ height: 150, backgroundColor: c.pill }}>
         {ph ? <Photo src={core.bigger(ph.src, 640)} style={StyleSheet.absoluteFill} radius={0} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={core.isLodgePill(s) ? 'bed.double.fill' : s.type === 'note' ? 'note.text' : 'mappin.and.ellipse'} size={30} color={c.ink3} /></View>}
         <View style={[st.num, { backgroundColor: color }]}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>{s._n || '•'}</Text></View>
+        {f?.from && f.to ? <View style={st.route}><Text style={st.routeCode}>{f.from}</Text><Icon name={f.round ? 'arrow.left.arrow.right' : 'airplane'} size={16} color="#fff" /><Text style={st.routeCode}>{f.to}</Text></View> : null}
         {s.time ? <View style={st.time}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{s.time}</Text></View> : null}
       </View>
       <View style={{ padding: 12, paddingHorizontal: 14, gap: 3 }}>
@@ -160,6 +163,8 @@ const st = StyleSheet.create({
   card: { width: CARD, borderRadius: 22, overflow: 'hidden', shadowColor: '#111827', shadowOpacity: 0.2, shadowRadius: 16, shadowOffset: { width: 0, height: 8 } },
   num: { position: 'absolute', left: 12, top: 12, minWidth: 30, height: 30, borderRadius: 15, paddingHorizontal: 6, borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   time: { position: 'absolute', right: 12, top: 12, backgroundColor: 'rgba(17,24,39,.6)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10 },
+  route: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, paddingVertical: 10, backgroundColor: 'rgba(17,24,39,.55)' },
+  routeCode: { color: '#fff', fontSize: 26, fontWeight: '800', letterSpacing: 1 },
   booked: { fontSize: 12, fontWeight: '700', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
   empty: { marginHorizontal: 14, borderRadius: 18, padding: 16 },
   dayCard: { width: 180, borderRadius: 18, overflow: 'hidden', shadowColor: '#111827', shadowOpacity: 0.16, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },

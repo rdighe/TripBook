@@ -2,7 +2,8 @@
 // bookings can be deleted. As web/app.js resSheet.
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { FileItems } from '../../../components/Files';
 import { Group, KV, MenuItem, SheetBar } from '../../../components/Form';
 import { Button, Icon, Pill, tap } from '../../../components/ui';

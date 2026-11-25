@@ -1,5 +1,6 @@
 // Files: every ticket and file on the trip, and adding one (from Files or Photos).
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { useState } from 'react';
 import { FileItems } from '../../../components/Files';
 import { Group, SheetBar } from '../../../components/Form';

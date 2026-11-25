@@ -309,7 +309,8 @@ export function createReservation(T, E, me, people, d) {
   const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
   const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
   const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
-    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}) };
+    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
+    ...(d.kind === 'flight' && d.from && d.to ? { from: String(d.from).trim().toUpperCase(), to: String(d.to).trim().toUpperCase() } : {}) };
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, by: me, at: t });
   if (d.toDay) {
@@ -328,7 +329,7 @@ export const fromFound = (T, E, b, geo = {}) => ({ kind: RES_KINDS[b.kind] ? b.k
   paid: b.paid !== false, toDay: true, segments: b.segments, ...geo });
 /** A FlightView flight as createReservation's input. */
 export const fvLabel = x => `${x.number} ${x.from} → ${x.to}`;
-export const fromFlightView = x => ({ kind: 'flight', title: fvLabel(x), conf: x.conf, date: x.date, time: x.time, until: x.arrDate !== x.date ? x.arrDate : '', untilTime: x.arrTime,
+export const fromFlightView = x => ({ kind: 'flight', title: fvLabel(x), from: x.from, to: x.to, conf: x.conf, date: x.date, time: x.time, until: x.arrDate !== x.date ? x.arrDate : '', untilTime: x.arrTime,
   details: [x.airline, x.seat && `Seat ${x.seat}`, x.cabin && x.cabin[0].toUpperCase() + x.cabin.slice(1), x.terminal && `Terminal ${x.terminal}`, x.aircraft].filter(Boolean).join(' · '),
   toDay: true, segments: [{ date: x.date, time: x.time, title: fvLabel(x) }], fv: x.id });
 
@@ -402,3 +403,63 @@ export function tripStats(T, E, legs = {}) {
 }
 /** Nights between two dates, if both parse. */
 export const nights = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return isFinite(x) && isFinite(y) && y > x ? Math.round((y - x) / 864e5) : 0; };
+
+/* ---------- flights and stays, normalised for the travel wallet ---------- */
+const AIRLINES = { UA: 'United Airlines', '4Z': 'Airlink', SA: 'South African Airways', BA: 'British Airways', AA: 'American Airlines', DL: 'Delta', LH: 'Lufthansa', KL: 'KLM',
+  AF: 'Air France', EK: 'Emirates', QR: 'Qatar Airways', ET: 'Ethiopian Airlines', FA: 'FlySafair', LX: 'SWISS', VS: 'Virgin Atlantic', TK: 'Turkish Airlines', AS: 'Alaska Airlines',
+  B6: 'JetBlue', WN: 'Southwest', AC: 'Air Canada', NH: 'ANA', JL: 'Japan Airlines', SQ: 'Singapore Airlines', CX: 'Cathay Pacific', IB: 'Iberia', TP: 'TAP Air Portugal', EI: 'Aer Lingus', KQ: 'Kenya Airways' };
+const MON = 'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';
+/** The first date ("SAT DEC 12" or "DEC 12") and first time in a booking's when/check-in text. */
+export function firstWhen(text) {
+  const t = String(text || ''), d = new RegExp(`(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\w*,?\\s+)?(${MON})\\w*\\.?\\s+(\\d{1,2})`).exec(t), tm = /\b(\d{1,2}:\d{2})\b/.exec(t);
+  return { date: d ? [d[1], d[2], d[3]].filter(Boolean).join(' ').toUpperCase() : '', mon: d ? d[2].toUpperCase() : '', day: d ? d[3] : '', time: tm ? tm[1] : '' };
+}
+const code3 = side => { const p = /\(([A-Z]{3})\)/.exec(side); if (p) return p[1]; const m = side.match(/\b[A-Z]{3}\b/g); return m ? m[m.length - 1] : ''; };
+/** A flight as the wallet shows it: airport codes, round trip or not, flight numbers, airline, aircraft, date and time. */
+export function flightInfo(r) {
+  const title = r.title || '', details = [r.details, r.extra, r.provider].filter(Boolean).join(' · ');
+  let from = r.from || '', to = r.to || '', round = /⇄|↔|<->/.test(title);
+  if (!from || !to) {
+    const parts = title.split(/\s*(?:→|->|⇄|↔|<->|–|—|\s-\s|-(?=[A-Z]{3}\b)|\bto\b)\s*/);
+    if (parts.length >= 2) { from ||= code3(parts[0]); to ||= code3(parts[1]); }
+  }
+  if (!from || !to) { const m = /\b([A-Z]{3})\s*(?:→|->|–|-)\s*([A-Z]{3})\b/.exec(details); if (m) { from ||= m[1]; to ||= m[2]; } }
+  const nums = [...new Set([...`${title} ${details}`.matchAll(/\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\b/g)].map(m => `${m[1]} ${m[2]}`).filter(n => AIRLINES[n.split(' ')[0]] || /^[A-Z]{2} /.test(n)))].slice(0, 2);
+  const iata = nums[0]?.split(' ')[0];
+  const named = Object.values(AIRLINES).find(a => new RegExp(`\\b${a.split(' ')[0]}\\b`, 'i').test(`${title} ${details}`));
+  const airline = (iata && AIRLINES[iata]) || named || '';
+  const aircraft = /(Boeing|Airbus|Embraer|Bombardier|ATR|De Havilland|Dash)[^·,\n;]*/.exec(details)?.[0].trim() || '';
+  const w = firstWhen(r.when || r.checkin || '');
+  return { from, to, round, nums, airline, aircraft, ...w, sub: [nums.join(' / '), airline, aircraft].filter(Boolean).join(' · ') || (from && to ? '' : title) };
+}
+/** A stay's check-in and check-out days, for the big dates on its card. */
+export function stayInfo(r) {
+  const w = String(r.when || ''), arrow = w.split(/\s*→\s*/), [a, b] = r.checkin ? [r.checkin, r.checkout || ''] : arrow.length > 1 ? arrow : w.split(/\s+[–—-]\s+/);
+  return { inn: firstWhen(a), out: firstWhen(b || '') };
+}
+
+/* ---------- contextual photos ---------- */
+const CITIES = { CPT: 'Cape Town', JNB: 'Johannesburg', DUR: 'Durban', PLZ: 'Gqeberha', MQP: 'Kruger National Park', HDS: 'Kruger National Park', SZK: 'Skukuza', VFA: 'Victoria Falls', WDH: 'Windhoek',
+  IAD: 'Washington, D.C.', DCA: 'Washington, D.C.', SFO: 'San Francisco', SMF: 'Sacramento', OAK: 'Oakland', SJC: 'San Jose', LAX: 'Los Angeles', SEA: 'Seattle', JFK: 'New York City', EWR: 'New York City',
+  LGA: 'New York City', BOS: 'Boston', ORD: 'Chicago', DEN: 'Denver', ATL: 'Atlanta', MIA: 'Miami', IAH: 'Houston', DFW: 'Dallas', LAS: 'Las Vegas', HNL: 'Honolulu', YVR: 'Vancouver', YYZ: 'Toronto',
+  LHR: 'London', LGW: 'London', CDG: 'Paris', AMS: 'Amsterdam', FRA: 'Frankfurt', MUC: 'Munich', ZRH: 'Zürich', FCO: 'Rome', MXP: 'Milan', BCN: 'Barcelona', MAD: 'Madrid', LIS: 'Lisbon', OPO: 'Porto',
+  DUB: 'Dublin', IST: 'Istanbul', ATH: 'Athens', CPH: 'Copenhagen', DXB: 'Dubai', DOH: 'Doha', ADD: 'Addis Ababa', NBO: 'Nairobi', CAI: 'Cairo', HND: 'Tokyo', NRT: 'Tokyo', KIX: 'Osaka', ICN: 'Seoul',
+  SIN: 'Singapore', HKG: 'Hong Kong', BKK: 'Bangkok', SYD: 'Sydney', MEL: 'Melbourne', AKL: 'Auckland', MEX: 'Mexico City', CUN: 'Cancún', GRU: 'São Paulo', EZE: 'Buenos Aires', LIM: 'Lima' };
+/** What to show a photo of for a stop: a flight shows its destination (the city, else the next place on the trip),
+ *  a stay its lodging, a place itself; null for notes and things with nothing to show. */
+export function photoSubject(T, E, di, s) {
+  if (s.type === 'note') return null;
+  if (s.type === 'flight') {
+    const f = flightInfo(s), city = CITIES[f.to] || (!f.to && /→\s*([A-Za-z][\w .'-]+?)(?:\s*\(|$)/.exec(s.title || '')?.[1]);
+    if (city) return { name: city, near: null };
+    for (let d = di; d < Math.min(T.days.length, di + 2); d++) {
+      const list = dayStops(T, E, d), from = d === di ? list.findIndex(x => x.key === s.key) + 1 : 0;
+      const nx = list.slice(from).find(x => x.status !== 'claude' && x.type !== 'flight' && posOf(T, x) && !posOf(T, x).world);
+      if (nx) return { name: isLodgePill(nx) ? lodgeName(nx) : photoName(T, nx), near: posOf(T, nx) };
+    }
+    return null;
+  }
+  const p = posOf(T, s), near = p && !p.world ? p : null;
+  if (isLodgePill(s)) return { name: lodgeName(s), near };
+  return wantsPhoto(s) ? { name: photoName(T, s), near } : null;
+}

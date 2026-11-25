@@ -2,7 +2,8 @@
 // category; every expense; points used. As web/app.js vBudget.
 import { useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, Button, Card, Icon, Pill, tap } from '../../../../components/ui';
 import * as core from '../../../../core/trip';

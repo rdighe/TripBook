@@ -2,7 +2,8 @@
 // legs. Tap a stop to open it; hold one to move or remove it.
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActionSheetIOS, Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Leg, StopCard } from '../../../../components/Stops';
 import { MiniMap } from '../../../../components/MiniMap';

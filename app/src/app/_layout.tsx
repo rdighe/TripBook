@@ -1,12 +1,14 @@
 // TripBook, native. The stack: trips (index), sign-in, the waitlist, a trip (its own tabs), and sheets.
 // Face ID guards the app once a trip has been opened on this phone, and again after five minutes away.
 import { Stack } from 'expo-router';
+import { useFonts } from 'expo-font';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { FONTS, Text } from '../components/Text';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SessionMigration } from '../components/SessionMigration';
 import { Icon } from '../components/ui';
@@ -22,12 +24,13 @@ const LOCK_AFTER_MS = 5 * 60 * 1000;
 
 export default function RootLayout() {
   const c = useColors(), dark = useDark(), session = useSession();
+  const [fontsLoaded, fontError] = useFonts(FONTS);
   const [migrated, setMigrated] = useState(() => kv.get('tb:migrated', false));
   const [locked, setLocked] = useState(() => kv.get('tb:hasTrip', false));
   const authing = useRef(false), bgAt = useRef(0);
 
   useEffect(() => { loadSession(); }, []);
-  const ready = session !== undefined && (migrated || !!session);
+  const ready = session !== undefined && (migrated || !!session) && (fontsLoaded || !!fontError);
   useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
 
   const unlock = useCallback(async () => {

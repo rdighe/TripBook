@@ -1,7 +1,8 @@
 // Tripmates and sharing: who is on the trip and what they can do (the owner can change it or remove them), and invite
 // links (to edit, or view only), sent with the share sheet. As web/app.js vPeople.
 import { useState } from 'react';
-import { ActionSheetIOS, Alert, Pressable, ScrollView, Share, Text, View } from 'react-native';
+import { ActionSheetIOS, Alert, Pressable, ScrollView, Share, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { Group, SheetBar } from '../../../components/Form';
 import { Avatar, Button, Icon, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';

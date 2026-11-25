@@ -1,6 +1,7 @@
 // Admins: who can use TripBook and FlightView. Approve or decline the waitlist, or take access away.
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
 import { Avatar, Button, Pill } from '../components/ui';
 import { api } from '../lib/api';
 import { type, useColors } from '../lib/theme';

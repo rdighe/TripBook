@@ -1,6 +1,7 @@
 // Itinerary pieces: a stop's card (numbered in its day's colour, with its photo), a check-in/out pill, and the travel
 // between two stops (walk or drive, real time from OpenStreetMap when known).
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import * as core from '../core/trip';
 import { usePhoto } from '../lib/places';
 import { type, useColors } from '../lib/theme';

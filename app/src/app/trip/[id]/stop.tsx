@@ -2,7 +2,8 @@
 // notes); directions, its booking, its files; move, add (a suggestion) or remove. As web/app.js stopSheet.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Linking, ScrollView, Text, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, ScrollView, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { FileItems } from '../../../components/Files';
 import { ChoiceRow, Group, MenuItem, SheetBar, TextRow } from '../../../components/Form';
 import { Photo } from '../../../components/ui';

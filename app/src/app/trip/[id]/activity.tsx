@@ -1,5 +1,6 @@
 // Activity: who changed what on the trip, newest first. As web/app.js vActivity.
-import { FlatList, Text, View } from 'react-native';
+import { FlatList, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { SheetBar } from '../../../components/Form';
 import { Avatar } from '../../../components/ui';
 import { ago } from '../../../core/trip';

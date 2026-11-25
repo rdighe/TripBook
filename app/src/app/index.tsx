@@ -1,8 +1,11 @@
 // Trips: upcoming and past, with each trip's cover (or its route), when it starts, and who's on it.
 import { Image } from 'expo-image';
+import { SvgXml } from 'react-native-svg';
+import { LOGO_SVG } from '../components/logoSvg';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActionSheetIOS, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActionSheetIOS, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteSketch } from '../components/RouteSketch';
 import { Avatar, Avatars, Button, Empty, Icon, tap } from '../components/ui';
@@ -57,10 +60,10 @@ export default function Trips() {
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 110 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
         <View style={st.top}>
-          <View style={st.brand}><Image source={require('../../assets/brand-192.png')} style={st.brandIcon} /><Text style={[st.brandText, { color: c.ink }]}>TripBook</Text></View>
+          <View style={st.brand} accessibilityRole="header" accessibilityLabel="TripBook"><SvgXml xml={LOGO_SVG} width={62} height={37} /><Text style={[st.brandText, { color: c.ink }]}>TripBook</Text></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Pressable onPress={() => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'))} accessibilityLabel="Open FlightView" hitSlop={8}
-              style={[st.fv, { backgroundColor: '#1B1A17' }]}><Text style={st.fvText}>FLIGHTVIEW</Text><Icon name="arrow.right" size={12} color="#D9472F" weight="bold" /></Pressable>
+            <Pressable onPress={() => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'))} accessibilityLabel="Go to FlightView" hitSlop={8}
+              style={[st.fv, { backgroundColor: '#1B1A17' }]}><Text style={st.fvText}>GO TO FLIGHTVIEW</Text><Icon name="arrow.right" size={12} color="#D9472F" weight="bold" /></Pressable>
             <Pressable onPress={account} accessibilityLabel="Account" hitSlop={6}>
               <Avatar m={{ name: session?.name, email: session?.email }} size={38} />
               {waiting ? <View style={[st.badge, { backgroundColor: c.coral, borderColor: c.ground }]}><Text style={st.badgeText}>{waiting}</Text></View> : null}
@@ -107,7 +110,6 @@ function TripCard({ t }: { t: TripRow }) {
 const st = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingBottom: 14 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  brandIcon: { width: 32, height: 32, borderRadius: 8 },
   brandText: { fontSize: 24, fontWeight: '800', letterSpacing: -0.6 },
   fv: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: 10, borderRadius: 8 },
   fvText: { color: '#D9472F', fontSize: 11, fontWeight: '800', letterSpacing: 2.2, fontFamily: 'Menlo' },

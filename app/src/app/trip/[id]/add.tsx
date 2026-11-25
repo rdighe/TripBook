@@ -2,7 +2,8 @@
 // places come first, then OpenStreetMap results, then the words as typed (no map pin).
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../../../components/Text';
 import { Icon, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { searchPlaces, type Found } from '../../../lib/places';

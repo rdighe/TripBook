@@ -2,7 +2,8 @@
 // suggestions on or off, leaving or deleting the trip, and the account. As web/app.js vMenu.
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Linking, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, ScrollView, View } from 'react-native';
+import { Text } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Group, MenuItem } from '../../../../components/Form';
 import { Avatars } from '../../../../components/ui';

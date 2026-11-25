@@ -2,7 +2,8 @@
 // map on that day. Falls back to the whole trip when the day has nothing on the map.
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import * as core from '../core/trip';
 import { useColors, useDark } from '../lib/theme';

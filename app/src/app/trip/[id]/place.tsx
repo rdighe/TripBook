@@ -1,6 +1,7 @@
 // A saved place (Places to visit): photo, note, add it to a day, directions, remove. As web/app.js placeSheet.
 import { router, useLocalSearchParams } from 'expo-router';
-import { ActionSheetIOS, Alert, Linking, ScrollView, Text, View } from 'react-native';
+import { ActionSheetIOS, Alert, Linking, ScrollView, View } from 'react-native';
+import { Text } from '../../../components/Text';
 import { Group, MenuItem, SheetBar } from '../../../components/Form';
 import { Photo } from '../../../components/ui';
 import * as core from '../../../core/trip';

@@ -2,7 +2,8 @@
 import * as Sharing from 'expo-sharing';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as FS from 'expo-file-system/legacy';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../components/Text';
 import { WebView } from 'react-native-webview';
 import { useColors } from '../lib/theme';
 

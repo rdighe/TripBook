@@ -1,7 +1,8 @@
 // Cover photo: photos of places on the trip, from Wikipedia; tap one to use it. As web/app.js coverSheet.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Text } from '../../../components/Text';
 import { SheetBar } from '../../../components/Form';
 import { Photo, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';

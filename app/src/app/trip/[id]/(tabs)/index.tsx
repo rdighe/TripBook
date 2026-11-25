@@ -1,20 +1,22 @@
 // Overview, as travel documents: the cover with the trip as a boarding pass (dates, nights, tripmates, a countdown),
-// what's next, the trip's numbers as passport stamps, the days as a filmstrip, bookings in a travel wallet (flights as
-// tickets, stays as key cards), notes on a postcard, places to visit as polaroids, checklists with their progress, and
-// the documents. Mockups: https://claude.ai/artifact/Uz87f2EgwVjREvWxFccHU1
+// what's next, the route as a map you scroll through by time, bookings in a travel wallet (flights as tickets and stays
+// as cards, each in a stack that opens), notes on a postcard, places to visit as polaroids, checklists with their
+// progress, and the documents. Mockups: https://claude.ai/artifact/Uz87f2EgwVjREvWxFccHU1
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActionSheetIOS, Alert, LayoutAnimation, Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Text, TextInput } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { attachFile } from '../../../../components/Files';
 import { RouteSketch } from '../../../../components/RouteSketch';
+import { TimeMap } from '../../../../components/TimeMap';
 import { Avatar, Button, Empty, Icon, Photo, RoundButton, tap } from '../../../../components/ui';
 import * as core from '../../../../core/trip';
 import * as nav from '../../../../lib/nav';
 import { openFile } from '../../../../lib/native';
-import { LEGS, usePhoto, useLegsVersion } from '../../../../lib/places';
+import { usePhoto, useLegsVersion } from '../../../../lib/places';
 import { kv } from '../../../../lib/storage';
 import { useFiles } from '../../../../lib/useFiles';
 import { type, useColors, useDark } from '../../../../lib/theme';
@@ -22,7 +24,6 @@ import { useTrip, useTripId } from '../../../../lib/useTrip';
 
 type TripT = ReturnType<typeof useTrip>;
 const caps = { fontSize: 10.5, fontWeight: '800' as const, letterSpacing: 1.2 };
-const money = (n: number) => (n >= 10000 ? `$${Math.round(n / 1000)}k` : n >= 1000 ? `$${(n / 1000).toFixed(1)}k` : `$${Math.round(n)}`);
 /** Ask the Itinerary tab to open on a day (it reads this when it comes into view). */
 export const jumpToDay = (id: string, di: number) => { kv.set(`tb:${id}:jumpDay`, di); router.navigate(`/trip/${id}/itinerary`); };
 
@@ -53,12 +54,9 @@ export default function Overview() {
         </View>
         <Pass t={t} />
         <NextUp t={t} />
-        <Stamps t={t} />
 
         <Head title="The route" right={<Pressable onPress={() => router.navigate(`/trip/${id}/itinerary`)} hitSlop={10}><Text style={{ color: c.blue, fontWeight: '600', fontSize: 15 }}>Itinerary</Text></Pressable>} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 10, paddingBottom: 6 }}>
-          {T.days.map((d: any, di: number) => <DayCard key={d.date} t={t} di={di} />)}
-        </ScrollView>
+        <TimeMap id={id} T={T} E={E} version={t.version} />
 
         <Wallet t={t} />
         <Head title="Notes" />
@@ -104,7 +102,6 @@ function Pass({ t }: { t: TripT }) {
   return (
     <View style={[st.pass, { backgroundColor: c.paper }]}>
       <View style={{ flex: 1, padding: 16, paddingLeft: 18, gap: 12, minWidth: 0 }}>
-        <Text style={[caps, { color: c.coral, letterSpacing: 1.6 }]}>TRIPBOOK · TRIP PASS</Text>
         <Text style={[st.title, { color: c.ink }]}>{T.title}</Text>
         <View style={{ flexDirection: 'row', gap: 18 }}>
           <Field k="DATES" v={`${T.start ? core.md(T.start) : ''} – ${T.end ? core.md(T.end) : ''}`} />
@@ -152,79 +149,61 @@ function NextUp({ t }: { t: TripT }) {
   );
 }
 
-/* ---------- passport stamps ---------- */
-function Stamps({ t }: { t: TripT }) {
-  const { T, E, members } = t;
-  const s = core.tripStats(T, E, LEGS), B = core.budgetCalc(T, E, members.map(m => core.personName(m)));
-  const items: [string, string, string, number, number][] = [
-    [String(s.days), s.days === 1 ? 'DAY' : 'DAYS', '#6741d9', 40, -6],
-    [String(s.places), s.places === 1 ? 'PLACE' : 'PLACES', '#0b7285', 16, 4],
-    [s.km >= 1000 ? `${(s.km / 1000).toFixed(1)}k` : String(Math.round(s.km)), 'KM ROUTE', '#e8590c', 40, 3],
-    B.total ? [money(B.total), 'SPENT', '#2b8a3e', 16, -4] : [String(members.length), members.length === 1 ? 'TRAVELLER' : 'TRAVELLERS', '#2b8a3e', 16, -4],
-  ];
-  return (
-    <View style={st.stamps} accessibilityRole="summary">
-      {items.map(([v, k, col, r, rot], i) => (
-        <View key={i} style={[st.stamp, { borderRadius: r, borderColor: col, transform: [{ rotate: `${rot}deg` }] }]} accessibilityLabel={`${v} ${k.toLowerCase()}`}>
-          <View style={[StyleSheet.absoluteFill, { margin: 4, borderRadius: Math.max(0, r - 5), borderWidth: 1.2, borderColor: col, opacity: 0.7 }]} />
-          <Text style={{ color: col, fontSize: v.length > 4 ? 17 : 23, fontWeight: '800', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>{v}</Text>
-          <Text style={{ color: col, fontSize: 8.5, fontWeight: '800', letterSpacing: 1 }}>{k}</Text>
-        </View>))}
-    </View>
-  );
-}
-
-/* ---------- filmstrip ---------- */
-function DayCard({ t, di }: { t: TripT; di: number }) {
-  const c = useColors(), { T, E, store } = t, d = T.days[di];
-  const s = core.daySummary(T, E, di, LEGS), ph = usePhoto(s.hero?.name || null, s.hero?.near || null), title = core.dayTitle(E, d);
-  return (
-    <Pressable onPress={() => { tap(); jumpToDay(store.id, di); }} style={({ pressed }) => [st.dayCard, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }]}>
-      <View style={{ height: 92, backgroundColor: c.pill }}>
-        {ph ? <Photo src={core.bigger(ph.src, 400)} style={StyleSheet.absoluteFill} radius={0} /> : <View style={{ flex: 1, padding: 12, paddingTop: 30 }}><RouteSketch points={s.list.map((x: any) => core.posOf(T, x)).filter((p: any) => p && !p.world).map((p: any) => [p.lat, p.lng])} color={d.color} w={120} h={56} pad={8} fill={c.pill} /></View>}
-        <View style={[st.dayTag, { backgroundColor: d.color }]}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>DAY {di + 1}</Text></View>
-      </View>
-      <View style={{ padding: 10, gap: 3 }}>
-        <Text style={[caps, { color: c.ink3, fontSize: 10.5, letterSpacing: 0.8 }]}>{core.fmtShort(d.date).toUpperCase()}</Text>
-        <Text style={{ color: c.ink, fontSize: 14, fontWeight: '700', lineHeight: 18 }} numberOfLines={2}>{title || (s.list[0] ? core.photoName(T, s.list[0]) : 'Free day')}</Text>
-        <Text style={{ color: c.ink2, fontSize: 12 }}>{s.stops ? `${s.stops} ${s.stops === 1 ? 'stop' : 'stops'}` : 'Nothing planned'}{s.km >= 1 ? ` · ${core.dist(s.km)}` : ''}</Text>
-      </View>
-    </Pressable>
-  );
-}
-
 /* ---------- travel wallet ---------- */
 function Wallet({ t }: { t: TripT }) {
   const { T, E, canEdit, store } = t, id = store.id;
-  const all = core.allReservations(T, E);
-  const order = ['flight', 'lodging', 'car', 'transfer', 'activity', 'food', 'other'];
-  const sorted = all.slice().sort((a: any, b: any) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  const flights = sorted.filter((r: any) => r.kind === 'flight'), stays = sorted.filter((r: any) => r.kind === 'lodging'), rest = sorted.filter((r: any) => r.kind !== 'flight' && r.kind !== 'lodging');
+  const all = core.allReservations(T, E), byDate = (a: any, b: any) => (Date.parse(`${core.firstWhen(a.when || a.checkin).date.replace(/^\w{3} /, '')} ${T.start.slice(0, 4)}`) || 0) - (Date.parse(`${core.firstWhen(b.when || b.checkin).date.replace(/^\w{3} /, '')} ${T.start.slice(0, 4)}`) || 0);
+  const flights = all.filter((r: any) => r.kind === 'flight').sort(byDate), stays = all.filter((r: any) => r.kind === 'lodging').sort(byDate);
+  const order = ['car', 'transfer', 'activity', 'food', 'other'], rest = all.filter((r: any) => r.kind !== 'flight' && r.kind !== 'lodging').sort((a: any, b: any) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return (
     <>
       <Head title="Travel wallet" right={canEdit ? <Button small kind="black" icon="plus" title="Booking" onPress={() => nav.addRes(id)} /> : null} />
-      <View style={{ paddingHorizontal: 14, gap: 10 }}>
+      <View style={{ paddingHorizontal: 14, gap: 14 }}>
         {!all.length ? <Empty text={canEdit ? 'Flights, stays, cars and reservations go here. Add one, or import a confirmation from the + menu.' : 'No bookings yet.'} /> : null}
-        {flights.map((r: any) => <FlightTicket key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}
-        {stays.map((r: any) => <KeyCard key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}
+        {flights.length ? <Stack label="Flights" items={flights} height={FLIGHT_H} render={(r, onPress) => <FlightTicket r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
+        {stays.length ? <Stack label="Stays" items={stays} height={STAY_H} render={(r, onPress) => <StayCard r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
         {rest.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{rest.map((r: any) => <Stub key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}</View> : null}
       </View>
     </>
   );
 }
+const FLIGHT_H = 108, STAY_H = 104;
+const SPRING = { duration: 560, create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity }, update: { type: LayoutAnimation.Types.spring, springDamping: 0.74 }, delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity } };
+/** A stack of cards: closed, the first sits in front with two peeking below; tap to open it like an accordion (with a
+ *  small bounce), then tap a card for its booking. */
+function Stack({ label, items, height, render, onOpen }: { label: string; items: any[]; height: number; render: (r: any, onPress: () => void) => React.ReactNode; onOpen: (r: any) => void }) {
+  const c = useColors(), [open, setOpen] = useState(false), many = items.length > 1;
+  const toggle = () => { tap(); LayoutAnimation.configureNext(SPRING as any); setOpen(o => !o); };
+  return (
+    <View>
+      <View style={st.stackHead}>
+        <Text style={[caps, { color: c.ink2 }]}>{label.toUpperCase()} · {items.length}</Text>
+        {many ? <Pressable onPress={toggle} hitSlop={10}><Text style={{ color: c.blue, fontWeight: '700', fontSize: 14 }}>{open ? 'Collapse' : 'Show all'}</Text></Pressable> : null}
+      </View>
+      {items.map((r, i) => {
+        const shut = many && !open, peek = i > 0 && i < 3;
+        return (
+          <View key={r.id} pointerEvents={shut && i > 0 ? 'none' : 'auto'}
+            style={{ height, zIndex: items.length - i, marginTop: i === 0 ? 0 : shut ? -(height - (peek ? 9 : 0)) : 10, marginHorizontal: shut ? Math.min(i, 2) * 9 : 0, opacity: shut && i > 2 ? 0 : 1 }}>
+            {render(r, shut ? toggle : () => onOpen(r))}
+          </View>);
+      })}
+    </View>
+  );
+}
 const statusPill = (r: any, c: any) => r.status === 'owed' ? <Text style={{ fontSize: 11, fontWeight: '700', color: c.amber }}>Payment due</Text> : r.status ? <Text style={[st.paid, { color: c.green }]}>{core.resStatus(r)}</Text> : null;
 function FlightTicket({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), codes = core.flightCodes(r.title), when = core.resWhen(r);
+  const c = useColors(), f = core.flightInfo(r);
   return (
-    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.ticket, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }]}>
-      <View style={{ flex: 1, padding: 14, paddingLeft: 16, minWidth: 0 }}>
-        <Text style={[caps, { color: c.blue }]} numberOfLines={1}>FLIGHT{when ? ' · ' + when.toUpperCase() : ''}</Text>
-        {codes ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-          <Text style={[st.code, { color: c.ink }]}>{codes.from}</Text>
-          <View style={[st.dots, { borderColor: c.dash }]} /><Icon name="airplane" size={15} color={c.blue} /><View style={[st.dots, { borderColor: c.dash }]} />
-          <Text style={[st.code, { color: c.ink }]}>{codes.to}</Text>
-        </View> : <Text style={{ fontSize: 18, fontWeight: '800', color: c.ink, marginTop: 4 }}>{r.title}</Text>}
-        {codes?.rest || r.details ? <Text style={{ fontSize: 13, color: c.ink2, marginTop: 2 }} numberOfLines={1}>{[codes?.rest, r.details?.split('\n')[0]].filter(Boolean).join(' · ')}</Text> : null}
+    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.ticket, { height: FLIGHT_H, backgroundColor: c.paper, opacity: pressed ? 0.9 : 1 }]}>
+      <View style={{ flex: 1, paddingHorizontal: 16, justifyContent: 'center', minWidth: 0 }}>
+        <Text style={[caps, { color: c.blue }]} numberOfLines={1}>FLIGHT{f.date ? ' · ' + f.date : ''}{f.time ? ' · ' + f.time : ''}</Text>
+        {f.from && f.to ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+          <Text style={[st.code, { color: c.ink }]}>{f.from}</Text>
+          <View style={[st.dots, { borderColor: c.dash }]} /><Icon name={f.round ? 'arrow.left.arrow.right' : 'airplane'} size={15} color={c.blue} /><View style={[st.dots, { borderColor: c.dash }]} />
+          <Text style={[st.code, { color: c.ink }]}>{f.to}</Text>
+        </View> : <Text style={{ fontSize: 22, fontWeight: '800', color: c.ink, marginTop: 4 }} numberOfLines={1}>{r.title}</Text>}
+        {f.sub ? <Text style={{ fontSize: 13, color: c.ink2, marginTop: 1 }} numberOfLines={1}>{f.sub}</Text> : null}
       </View>
       <View style={[st.perf, { borderColor: c.line }]} />
       <View style={{ width: 92, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 6 }}>
@@ -234,24 +213,28 @@ function FlightTicket({ r, onPress }: { r: any; onPress: () => void }) {
     </Pressable>
   );
 }
-function KeyCard({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), when = core.resWhen(r);
+function StayCard({ r, onPress }: { r: any; onPress: () => void }) {
+  const c = useColors(), { inn, out } = core.stayInfo(r), day = (x: any) => (
+    <View style={{ alignItems: 'center', minWidth: 34 }}><Text style={st.stayDay}>{x.day || '–'}</Text><Text style={[caps, { color: 'rgba(255,255,255,.8)', fontSize: 10 }]}>{x.mon}</Text></View>);
   return (
-    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.key, { backgroundColor: c.purple, opacity: pressed ? 0.88 : 1 }]}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={[caps, { color: 'rgba(255,255,255,.75)' }]}>STAY{r.conf ? ' · ' + r.conf : ''}</Text>
-        <Text style={{ color: '#fff', fontSize: 19, fontWeight: '800', marginTop: 4 }} numberOfLines={2}>{r.title}</Text>
-        {when ? <Text style={{ color: 'rgba(255,255,255,.85)', fontSize: 13, marginTop: 4 }} numberOfLines={1}>{when}</Text> : null}
+    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.key, { height: STAY_H, backgroundColor: c.purple, opacity: pressed ? 0.92 : 1 }]}>
+      <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+        <Text style={[caps, { color: 'rgba(255,255,255,.75)' }]}>STAY</Text>
+        <Text style={{ color: '#fff', fontSize: 19, fontWeight: '800', marginTop: 3 }} numberOfLines={1}>{r.title}</Text>
+        {r.conf ? <Text style={{ color: 'rgba(255,255,255,.85)', fontSize: 13, marginTop: 3 }} numberOfLines={1}>Conf {r.conf}</Text> : null}
       </View>
-      <View style={st.chip} />
+      {inn.day ? <View style={[st.perf, { borderColor: 'rgba(255,255,255,.35)', marginVertical: 6 }]} /> : null}
+      {inn.day ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 6 }}>
+        {day(inn)}{out.day ? <><Icon name="arrow.right" size={13} color="rgba(255,255,255,.8)" weight="bold" />{day(out)}</> : null}
+      </View> : null}
     </Pressable>
   );
 }
 function Stub({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), col = ({ car: '#2b8a3e', transfer: '#0b7285', activity: c.coral, food: c.coral } as any)[r.kind] || c.ink2, when = core.resWhen(r);
+  const c = useColors(), col = ({ car: '#2b8a3e', transfer: '#0b7285', activity: c.coral, food: c.coral } as any)[r.kind] || c.ink2, w = core.firstWhen(r.when || r.checkin);
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.stub2, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }]}>
-      <Text style={[caps, { color: col, letterSpacing: 1 }]} numberOfLines={1}>{(core.RES_KINDS[r.kind]?.[2] || 'Booking').toUpperCase()}{when ? ' · ' + when.split(/\s[–-]\s/)[0].toUpperCase() : ''}</Text>
+      <Text style={[caps, { color: col, letterSpacing: 1 }]} numberOfLines={1}>{(core.RES_KINDS[r.kind]?.[2] || 'Booking').toUpperCase()}{w.date ? ' · ' + w.date.replace(/^\w{3} /, '') : ''}</Text>
       <Text style={{ fontSize: 15, fontWeight: '700', color: c.ink, marginTop: 3 }} numberOfLines={2}>{r.title}</Text>
       {r.conf ? <Text style={{ fontFamily: 'Menlo', fontSize: 12, color: c.ink2, marginTop: 3 }} numberOfLines={1}>{r.conf}</Text> : null}
       {r.status === 'owed' ? <Text style={{ fontSize: 12, fontWeight: '700', color: c.amber, marginTop: 3 }}>Payment due</Text> : null}
@@ -401,7 +384,9 @@ const st = StyleSheet.create({
   code: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
   dots: { flex: 1, borderTopWidth: 2, borderStyle: 'dotted' },
   paid: { fontSize: 11, fontWeight: '700' },
-  key: { flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: 18, padding: 16, shadowColor: '#6741d9', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
+  stackHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, marginHorizontal: 4 },
+  stayDay: { color: '#fff', fontSize: 26, lineHeight: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  key: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, paddingHorizontal: 16, shadowColor: '#6741d9', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
   chip: { width: 44, height: 30, borderRadius: 6, backgroundColor: '#e8c66a', borderWidth: 1, borderColor: 'rgba(0,0,0,.12)' },
   stub2: { flexGrow: 1, flexBasis: '45%', borderRadius: 16, padding: 12, paddingHorizontal: 14, shadowColor: '#111827', shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   postcard: { marginHorizontal: 14, borderRadius: 6, padding: 18, paddingLeft: 26, transform: [{ rotate: '-0.6deg' }], shadowColor: '#111827', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },

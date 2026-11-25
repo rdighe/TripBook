@@ -2,7 +2,8 @@
 // day (add them to the day), and place search into Places to visit. As web/app.js vExplore. The chat stays on the phone.
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../../../../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PlaceThumb } from '../../../../components/Stops';
 import { Button, Card, Icon, tap } from '../../../../components/ui';

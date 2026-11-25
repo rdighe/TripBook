@@ -2,7 +2,8 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Text, View } from 'react-native';
+import { Alert, AppState, View } from 'react-native';
+import { Text } from '../components/Text';
 import { Button } from '../components/ui';
 import { api, authHeader, SERVER } from '../lib/api';
 import { getSession, saveSession } from '../lib/session';
