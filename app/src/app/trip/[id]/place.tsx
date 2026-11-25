@@ -3,9 +3,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { ActionSheetIOS, Alert, Linking, ScrollView, View } from 'react-native';
 import { Text } from '../../../components/Text';
 import { Group, MenuItem, SheetBar } from '../../../components/Form';
-import { Photo } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { usePhoto } from '../../../lib/places';
+import { PhotoPicker } from '../../../components/PhotoPicker';
 import { type, useColors } from '../../../lib/theme';
 import { useTrip, useTripId } from '../../../lib/useTrip';
 
@@ -29,7 +29,7 @@ export default function Place() {
     <View style={{ flex: 1, backgroundColor: c.ground }}>
       <SheetBar title="Saved place" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 50 }}>
-        {ph ? <Photo src={core.bigger(ph.src, 960)} style={{ width: '100%', height: 200, marginBottom: 14 }} radius={16} /> : null}
+        <PhotoPicker name={p.name} near={p.lat != null ? p : null} canEdit={canEdit} onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, p.name, pick))} />
         <Text style={[type.l, { color: c.ink, marginHorizontal: 4 }]} selectable>{p.name}</Text>
         <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{ph?.desc ? core.cap(ph.desc) : p.addr || ''}</Text>
         {p.note ? <Text style={[type.body, { color: c.ink, marginHorizontal: 4, marginBottom: 16 }]} selectable>{p.note}</Text> : null}

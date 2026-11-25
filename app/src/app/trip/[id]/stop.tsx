@@ -6,10 +6,10 @@ import { Alert, KeyboardAvoidingView, Linking, ScrollView, View } from 'react-na
 import { Text } from '../../../components/Text';
 import { FileItems } from '../../../components/Files';
 import { ChoiceRow, Group, MenuItem, SheetBar, TextRow } from '../../../components/Form';
-import { Photo } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { openRes } from '../../../lib/nav';
 import { usePhoto } from '../../../lib/places';
+import { PhotoPicker } from '../../../components/PhotoPicker';
 import { useFiles } from '../../../lib/useFiles';
 import { type, useColors } from '../../../lib/theme';
 import { useTrip, useTripId } from '../../../lib/useTrip';
@@ -20,7 +20,7 @@ export default function Stop() {
   const list = T ? core.dayStops(T, E, di) : [], i = list.findIndex((s: any) => s.key === key), s: any = list[i];
   const [v, setV] = useState(() => ({ title: s?.title || '', time: s?.time || '', note: s?.note || '', day: String(di) }));
   const p = s ? core.posOf(T, s) : null, lodge = s && core.isLodgePill(s), name = s ? (lodge ? core.lodgeName(s) : core.photoName(T, s)) : null;
-  const ph = usePhoto(s && core.wantsPhoto(s) ? name : null, p && !p.world ? p : null);
+  const subj = s ? core.photoSubject(T, E, di, s) : null, ph = usePhoto(subj?.name || null, subj?.near || null);
   if (!T || !s) return <View style={{ flex: 1, backgroundColor: c.ground }}><SheetBar title="Stop" /><Text style={{ color: c.ink3, padding: 22 }}>This stop was removed.</Text></View>;
 
   const d = T.days[di], sug = s.status === 'claude', ro = !canEdit || sug;
@@ -36,9 +36,9 @@ export default function Stop() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.ground }}>
       <SheetBar title={core.fmtShort(d.date)} right={ro ? undefined : 'Save'} onRight={save} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-        {ph ? <Photo src={core.bigger(ph.src, 960)} style={{ width: '100%', height: 200, marginBottom: 14 }} radius={16} /> : null}
+        <PhotoPicker name={subj?.name || null} near={subj?.near || null} canEdit={canEdit} onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, subj!.name, pick))} />
         <Text style={[type.l, { color: c.ink, marginHorizontal: 4 }]} selectable>{lodge ? core.lodgeName(s) : s.title}</Text>
-        {ph?.desc ? <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{core.cap(ph.desc)} · <Text style={{ color: c.blue }} onPress={() => Linking.openURL(core.wikiPage(ph.title))}>Wikipedia</Text></Text>
+        {ph?.desc ? <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{core.cap(ph.desc)} · <Text style={{ color: c.blue }} onPress={() => Linking.openURL(ph.page || core.wikiPage(ph.title))}>{ph.from === 'wikipedia' || !ph.from ? 'Wikipedia' : 'Source'}</Text></Text>
           : p?.name && p.name !== s.title ? <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{p.name}</Text> : <View style={{ height: 12 }} />}
         {sug ? <Text style={[type.sub, { color: c.ink2, marginHorizontal: 4, marginBottom: 14 }]}>A suggestion, not a booking. Add it to the day to plan it.</Text> : null}
         {s.flag ? <Text style={{ color: c.amber, fontWeight: '700', marginHorizontal: 4, marginBottom: 14 }}>{s.flag}</Text> : null}

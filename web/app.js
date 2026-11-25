@@ -38,8 +38,8 @@ const PEOPLE = MEMBERS.map(m => ({ ...m, name: personName(m) }));
 const personByName = n => PEOPLE.find(p => p.name === n) || { name: n || '?', email: n };
 
 const E = Object.assign({ stops: {}, order: {}, orderAt: {}, places: [], expenses: [], log: [], deleted: [], todoDone: {}, todoExtra: [], notes: { text: '', by: '', at: 0 },
-  reservations: [], stopEdits: {}, hidden: [], meta: { at: 0 }, dayTitles: {} }, store.get('edits', {}));
-E.dayTitles ||= {};
+  reservations: [], stopEdits: {}, hidden: [], meta: { at: 0 }, dayTitles: {}, photoPicks: {} }, store.get('edits', {}));
+E.dayTitles ||= {}; E.photoPicks ||= {}; setPhotoPicks(E.photoPicks);
 E.places.forEach(p => p.id ||= uid()); E.expenses.forEach(x => x.id ||= uid());
 const saveE = () => { store.set('edits', E); schedulePush(); };
 function logAct(action, detail) { E.log.push({ id: uid(), at: now(), by: ME, action, detail }); if (E.log.length > 800) E.log = E.log.slice(-800); saveE(); }
@@ -543,6 +543,24 @@ function noteSheet(di) {
     onRight: api => { const v = api.el.querySelector('#noteText').value.trim(); if (!v) return; api.close(); const [h, ...rest] = v.split('\n'); addStop(di, { name: h.slice(0, 80) }, { type: 'note', note: rest.join(' ') }); } });
 }
 
+/* Under a stop's or a saved place's photo: where it's from, and (for editors) "Another photo" and "Remove photo", or
+   "Show a photo" once removed. The choice goes in the trip's edits, so everyone sees the same photo (the app too). */
+function photoTools(k, name, reopen) {
+  const l = CANDS[k], ph = PHOTOS[k];
+  if (!l?.length) return '';
+  const credit = ph?.credit ? `<p class="t-foot muted" style="margin:0 4px 8px">Photo: ${ph.page ? `<a data-href="${esc(ph.page)}">${esc(ph.credit)}</a>` : esc(ph.credit)}</p>` : '';
+  const btn = (act, icon, label) => `<button class="btn sm" data-photopick="${act}" data-pk="${esc(k)}" data-pn="${esc(name)}" data-reopen="${esc(reopen)}">${ic(icon, 'sm')}${label}</button>`;
+  return `${credit}${CAN_EDIT ? `<div class="edit-only" style="display:flex;gap:8px;flex-wrap:wrap;margin:0 2px 14px">${ph ? `${l.length > 1 ? btn('next', 'layers', 'Another photo') : ''}${btn('hide', 'x', 'Remove photo')}` : btn('show', 'plus', 'Show a photo')}</div>` : ''}`;
+}
+function pickPhoto(b) {
+  const k = b.dataset.pk, cur = E.photoPicks[k] || {}, act = b.dataset.photopick;
+  E.photoPicks[k] = { ...(act === 'hide' ? { hide: true, n: cur.n || 0 } : { n: (cur.n || 0) + (act === 'next' ? 1 : 0) }), at: now(), by: ME };
+  setPhotoPicks(E.photoPicks);
+  logAct(act === 'hide' ? 'removed the photo of' : act === 'next' ? 'changed the photo of' : 'restored the photo of', b.dataset.pn);
+  closeSheets(); refreshAll();
+  const [kind, a, c] = b.dataset.reopen.split(':'); if (kind === 'stop') stopSheet(+a, c); else placeSheet(a);
+}
+
 /* place / stop sheet */
 function stopSheet(di, key) {
   const d = TRIP.days[di], list = dayStops(di), i = list.findIndex(s => s.key === key), s = list[i]; if (!s) return;
@@ -550,7 +568,8 @@ function stopSheet(di, key) {
   const p = posOf(s), r = allReservations().find(x => x.id === s.res), files = (FILES || []).filter(f => f.res === `stop:${d.date}:${key}`);
   const ro = !CAN_EDIT || s.status === 'claude', name = isLodgePill(s) ? lodgeName(s) : photoName(s), cp = PRIVATE ? null : ctxPhoto(di, s);
   const ph = cp && PHOTOS[photoKey(cp.name, cp.near)], own = ph && cp.name === name;
-  const body = `${ph ? `<img class="sheet-ph" src="${esc(bigger(ph.src, 960))}" alt="">` : cp ? photoSlot(cp.name, cp.near, 'sheet-ph') : ''}
+  const body = `${ph ? `<img class="sheet-ph" src="${esc(bigger(ph.src, 960))}" alt="">` : cp && !(photoKey(cp.name, cp.near) in CANDS) ? photoSlot(cp.name, cp.near, 'sheet-ph') : ''}
+    ${cp ? photoTools(photoKey(cp.name, cp.near), cp.name, `stop:${di}:${key}`) : ''}
     <h2 class="h-l" style="margin:0 2px 4px">${esc(isLodgePill(s) ? lodgeName(s) : s.title)}</h2>
     ${own && ph.desc ? `<p class="muted" style="margin:0 2px 12px">${esc(cap(ph.desc))} · <a data-href="https://en.wikipedia.org/wiki/${encodeURIComponent(ph.title.replace(/ /g, '_'))}">Wikipedia</a></p>` : p?.name && p.name !== s.title ? `<p class="muted" style="margin:0 2px 12px">${esc(p.name)}</p>` : ''}
     ${s.status === 'claude' ? '<p class="t-sub muted" style="margin:0 2px 14px">A suggestion, not a booking. Add it to the day to plan it.</p>' : ''}
@@ -1115,7 +1134,8 @@ async function saveSuggested(p) {
 function placeSheet(id) {
   const p = E.places.find(x => x.id === id); if (!p) return;
   const ph = PHOTOS[photoKey(p.name, p.lat != null ? p : null)];
-  openSheet({ title: 'Saved place', body: `${ph ? `<img src="${esc(bigger(ph.src, 960))}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:16px;margin-bottom:14px">` : ''}
+  openSheet({ title: 'Saved place', body: `${ph ? `<img src="${esc(bigger(ph.src, 960))}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:16px;margin-bottom:6px">` : ''}
+    ${PRIVATE ? '' : photoTools(photoKey(p.name, p.lat != null ? p : null), p.name, `place:${id}`)}
     <h2 class="h-l" style="margin:0 2px 4px">${esc(p.name)}</h2><p class="muted" style="margin:0 2px 12px">${esc(ph?.desc ? cap(ph.desc) : p.addr || '')}</p>
     ${p.note ? `<p style="margin:0 2px 14px">${esc(p.note)}</p>` : ''}
     ${CAN_EDIT ? `<div class="card edit-only" style="padding:4px 16px;margin-bottom:14px"><label class="kv"><span>Add to day</span><select class="field" id="toDay"><option value="">Choose a day…</option>${TRIP.days.map((d, j) => `<option value="${j}">${fmtShort(d.date)}</option>`).join('')}</select></label></div>` : ''}
@@ -1260,6 +1280,7 @@ document.addEventListener('click', async e => {
   const df = t.closest('[data-delfile]'); if (df) { e.stopPropagation(); const f = FILES.find(x => x.id === df.dataset.delfile); if (f && confirm(`Delete ${f.name} for everyone?`)) { try { await apiFetch(`/api/trips/${TRIP_ID}/files/${f.id}`, { method: 'DELETE' }); logAct('deleted the file', f.name); $$('.sheet-bg').forEach(s => s.remove()); await loadFiles(); refreshAll(); } catch (err) { toast(err.message); } } return; }
   const fl = t.closest('[data-file]'); if (fl) return openFileId(fl.dataset.file);
   const at = t.closest('[data-attach]'); if (at) return pickFile(at.dataset.attach);
+  const pp = t.closest('[data-photopick]'); if (pp) { e.stopPropagation(); return pickPhoto(pp); }
   const ad = t.closest('[data-adopt]'); if (ad) { e.stopPropagation(); const [di, k] = ad.dataset.adopt.split('|'); $$('.sheet-bg').forEach(s => s.remove()); return adopt(+di, k); }
   const stk = t.closest('.wgroup'), col = t.closest('[data-collapse]');
   if (stk && (col || !stk.classList.contains('open'))) { const k = stk.dataset.stack, open = !col; open ? openStacks.add(k) : openStacks.delete(k); stk.classList.toggle('open', open); stk.querySelector('.wstack').setAttribute('aria-expanded', open); return; }
@@ -1339,6 +1360,7 @@ function mergeEdits(o) {
   Object.entries(o.todoDone || {}).forEach(([k, v]) => { if (!E.todoDone[k] || (v.at || 0) > (E.todoDone[k].at || 0)) E.todoDone[k] = v; });
   Object.entries(o.stopEdits || {}).forEach(([k, v]) => { if (!E.stopEdits[k] || (v.upd || 0) > (E.stopEdits[k].upd || 0)) E.stopEdits[k] = v; });
   Object.entries(o.dayTitles || {}).forEach(([k, v]) => { if (!E.dayTitles[k] || (v.at || 0) > (E.dayTitles[k].at || 0)) E.dayTitles[k] = v; });
+  Object.entries(o.photoPicks || {}).forEach(([k, v]) => { if (!E.photoPicks[k] || (v.at || 0) > (E.photoPicks[k].at || 0)) E.photoPicks[k] = v; }); setPhotoPicks(E.photoPicks);
   if ((o.notes?.at || 0) > (E.notes.at || 0)) E.notes = o.notes;
   if ((o.meta?.at || 0) > (E.meta.at || 0)) E.meta = o.meta;
   E.hidden = [...new Set([...(E.hidden || []), ...(o.hidden || [])])];

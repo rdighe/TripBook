@@ -7,6 +7,7 @@ import { api } from './api';
 import { kv } from './storage';
 import { getSession } from './session';
 import { mergeEdits, normalizeEdits, prepareTrip, uid } from '../core/trip';
+import { setPhotoPicks } from './places';
 
 export type Member = { id: number; name: string; email: string; role: 'owner' | 'editor' | 'viewer'; joined?: number };
 export type SyncState = 'off' | 'ok' | 'view' | 'pending' | 'offline' | 'error';
@@ -25,7 +26,7 @@ class TripStore {
     this.since = kv.get(`tb:${id}:since`, 0);
   }
   subscribe = (f: () => void) => { this.subs.add(f); return () => this.subs.delete(f); };
-  private emit() { this.version++; this.subs.forEach(f => f()); }
+  private emit() { this.version++; setPhotoPicks(this.E.photoPicks); this.subs.forEach(f => f()); }
   get canEdit() { return this.raw ? this.raw.role !== 'viewer' : false; }
   get me() { const s = getSession(); return this.raw?.me?.name || s?.name || (s?.email || '').split('@')[0] || 'Me'; }
 
@@ -96,7 +97,7 @@ export const tripStore = (id: string) => { let s = stores.get(id); if (!s) { s =
 
 export function useTrip(id: string) {
   const store = tripStore(id);
-  useEffect(() => { store.open(); return () => store.close(); }, [store]);
+  useEffect(() => { store.open(); setPhotoPicks(store.E.photoPicks); return () => store.close(); }, [store]);
   const version = useSyncExternalStore(store.subscribe, () => store.version);
   const T = useMemo(() => (store.raw ? prepareTrip(store.raw.trip) : null), [store.raw]);
   return useMemo(() => ({

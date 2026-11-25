@@ -356,58 +356,72 @@ async function photoSearch(url) {
   await cache.put(key, res.clone()); return res;
 }
 
-/* One photo for a place, for the apps' cards: the best of, in turn,
-   1. Wikipedia: a page that names the place (and, when we know where it is, lies within 50 km of it);
-   2. Wikimedia Commons: a photo taken within ~800 m of the place (good for scenery, sights and streets);
+/* Photos for a place, for the apps' cards, best first:
+   1. Wikipedia: a page whose title has most of the place's distinctive words (generic ones like "lodge", "beach" or
+      "dinner" don't count), that isn't about a person, a band, a film or the like, and, when we know where the place
+      is, that is itself located within 50 km of it;
+   2. Wikimedia Commons: photos taken within ~800 m of the place whose title or description names it (so a grave or a
+      police dog next door doesn't stand in for a hotel), leaving out portraits and pictures of people;
    3. Google Places, when GOOGLE_PLACES_KEY is set (a Maps Platform key with Places API (New) enabled): the place's
-      first photo, found by a text search near it. Used only when 1 and 2 find nothing, so it rarely runs.
-   ?q=<name>&lat=&lng=. Returns { photo: { src, title, desc, credit, page, from } | null }, cached at the edge for 30 days
-   (7 for a Google photo, whose address expires; a miss for a day so a key added later takes effect). */
+      own photo, found by a text search near it. Asked only when 1 and 2 find nothing.
+   ?q=<name>&lat=&lng=. Returns { photo, photos: [{ src, title, desc, credit, page, from }] } (photo = photos[0]; the
+   apps offer the others as "Another photo"). Cached at the edge: 30 days, 7 with a Google photo (its address
+   expires), and a day for none, so a key added later takes effect. */
 const UA = { 'User-Agent': 'TripBook/1.0 (private trip planner; https://tripbook.rohandighe1.workers.dev)' };
-const STOP_WORDS = ['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the', 'and', 'restaurant', 'cafe'];
+const GENERIC = new Set(('hotel house villa guest guesthouse lodge camp safari resort inn suites apartment apartments airbnb international airport national the and ' +
+  'restaurant cafe coffee bar pub dinner lunch breakfast brunch drinks market museum gallery tour tours trip drive game walk hike beach park garden gardens ' +
+  'check stay night day morning afternoon evening visit flight transfer pickup shuttle station centre center city town village area road street ' +
+  'point view lookout bay island mountain river lake falls reserve wine tasting farm estate spa shop shopping mall').split(' '));
+const NOT_A_PLACE = /\b(born|died|\(?\d{4}\s*[–-]\s*\d{4}\)?|actor|actress|singer|rapper|politician|footballer|cricketer|rugby|player|athlete|musician|writer|author|poet|painter|businessman|businesswoman|surname|given name|family name|disambiguation|band|album|song|single|film|movie|novel|television|tv series|sitcom|video game|character|company|brand|software|ship|aircraft type|racehorse|politician)\b/i;
 const kmBetween = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b.lat - a.lat) * t, dLo = (b.lng - a.lng) * t; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
+const distinctive = q => [...new Set(q.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 2 && !GENERIC.has(w)))];
 async function placePhoto(env, url) {
   const q = (url.searchParams.get('q') || '').slice(0, 120).trim(); if (!q) return err(400, 'Missing q');
   const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
-  const key = new Request(`https://tripbook-photo.cache/v2/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
+  const key = new Request(`https://tripbook-photo.cache/v3/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
   const hit = await cache.match(key); if (hit) return hit;
-  let photo = null;
-  try { photo = await wikipediaPhoto(q, near); } catch {}
-  if (!photo && near) try { photo = await commonsPhoto(near); } catch {}
-  if (!photo && env.GOOGLE_PLACES_KEY) try { photo = await googlePhoto(env.GOOGLE_PLACES_KEY, q, near); } catch {}
-  const age = !photo ? 86400 : photo.from === 'google' ? 7 * 86400 : 30 * 86400;
-  const res = new Response(JSON.stringify({ photo }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${age}` } });
+  let photos = [];
+  try { photos.push(...await wikipediaPhotos(q, near)); } catch {}
+  if (near) try { photos.push(...await commonsPhotos(q, near)); } catch {}
+  if (!photos.length && env.GOOGLE_PLACES_KEY && (near || distinctive(q).length >= 2)) try { photos.push(...await googlePhotos(env.GOOGLE_PLACES_KEY, q, near)); } catch {}
+  photos = photos.slice(0, 8);
+  const age = !photos.length ? 86400 : photos.some(p => p.from === 'google') ? 7 * 86400 : 30 * 86400;
+  const res = new Response(JSON.stringify({ photo: photos[0] || null, photos }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${age}` } });
   await cache.put(key, res.clone()); return res;
 }
-async function wikipediaPhoto(q, near) {
-  const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=5&gsrsearch=${encodeURIComponent(q)}&prop=pageimages|description|coordinates&piprop=thumbnail&pithumbsize=960`, { headers: UA });
-  const j = await r.json(), words = q.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !STOP_WORDS.includes(w));
-  const pages = Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index);
-  const pg = pages.find(p => {
-    if (!p.thumbnail?.source || !words.some(w => p.title.toLowerCase().includes(w))) return false;
-    const c = p.coordinates?.[0]; return !(near && c) || kmBetween(near, { lat: c.lat, lng: c.lon }) < 50;
-  });
-  return pg ? { src: pg.thumbnail.source.replace(/\?.*$/, ''), title: pg.title, desc: pg.description || '', credit: 'Wikipedia', page: `https://en.wikipedia.org/wiki/${encodeURIComponent(pg.title.replace(/ /g, '_'))}`, from: 'wikipedia' } : null;
+async function wikipediaPhotos(q, near) {
+  const words = distinctive(q); if (!words.length) return []; // "Lodge", "Beach walk": nothing to tell the place apart by
+  const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=6&gsrsearch=${encodeURIComponent(q)}&prop=pageimages|description|coordinates&piprop=thumbnail&pithumbsize=960`, { headers: UA });
+  const j = await r.json(), need = Math.max(1, Math.ceil(words.length / 2));
+  return Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index).filter(p => {
+    if (!p.thumbnail?.source) return false;
+    const t = p.title.toLowerCase(); if (words.filter(w => t.includes(w)).length < need) return false;
+    if (NOT_A_PLACE.test(`${p.title} ${p.description || ''}`)) return false;
+    const c = p.coordinates?.[0];
+    return near ? !!c && kmBetween(near, { lat: c.lat, lng: c.lon }) < 50 : true;
+  }).slice(0, 2).map(p => ({ src: p.thumbnail.source.replace(/\?.*$/, ''), title: p.title, desc: p.description || '', credit: 'Wikipedia', page: `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`, from: 'wikipedia' }));
 }
-async function commonsPhoto(near) {
-  const r = await fetch(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=geosearch&ggsnamespace=6&ggsradius=800&ggslimit=20&ggscoord=${near.lat}|${near.lng}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=960`, { headers: UA });
-  const j = await r.json();
-  const files = Object.values(j.query?.pages || {}).map(p => ({ p, i: p.imageinfo?.[0] })).filter(({ i }) => i && /jpeg/.test(i.mime) && i.width >= 800 && i.width >= i.height * 0.9 && i.thumburl)
-    .filter(({ p }) => !/map|plan|logo|diagram|sign|coat of arms|flag|panorama|interior|\bcar\b/i.test(p.title));
-  files.sort((a, b) => (a.p.index ?? 0) - (b.p.index ?? 0));
-  const f = files[0]; if (!f) return null;
-  const by = (f.i.extmetadata?.Artist?.value || '').replace(/<[^>]+>/g, '').trim().slice(0, 60);
-  return { src: f.i.thumburl, title: f.p.title.replace(/^File:|\.\w+$/g, ''), desc: '', credit: by ? `${by} · Wikimedia Commons` : 'Wikimedia Commons', page: f.i.descriptionurl, from: 'commons' };
+async function commonsPhotos(q, near) {
+  const words = distinctive(q); if (!words.length) return [];
+  const r = await fetch(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=geosearch&ggsnamespace=6&ggsradius=800&ggslimit=25&ggscoord=${near.lat}|${near.lng}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=960`, { headers: UA });
+  const j = await r.json(), meta = i => `${i.extmetadata?.Categories?.value || ''} ${i.extmetadata?.ImageDescription?.value || ''}`.replace(/<[^>]+>/g, ' ');
+  return Object.values(j.query?.pages || {}).map(p => ({ p, i: p.imageinfo?.[0] }))
+    .filter(({ i }) => i && /jpeg/.test(i.mime) && i.width >= 800 && i.width >= i.height * 0.9 && i.thumburl)
+    .filter(({ p, i }) => words.some(w => `${p.title} ${meta(i)}`.toLowerCase().includes(w)))
+    .filter(({ p, i }) => !/map|plan|logo|diagram|sign\b|coat of arms|flag|interior|\bcar\b|portrait|selfie|person|\bman\b|\bwoman\b|wedding/i.test(`${p.title} ${meta(i)}`) && !/^File:[A-Z][a-z]+ [A-Z][a-z]+( \d+)?\.\w+$/.test(p.title)) // "File:Jane Smith.jpg" is usually a person
+    .sort((a, b) => (a.p.index ?? 0) - (b.p.index ?? 0)).slice(0, 6)
+    .map(({ p, i }) => { const by = (i.extmetadata?.Artist?.value || '').replace(/<[^>]+>/g, '').trim().slice(0, 60);
+      return { src: i.thumburl, title: p.title.replace(/^File:|\.\w+$/g, ''), desc: '', credit: by ? `${by} · Wikimedia Commons` : 'Wikimedia Commons', page: i.descriptionurl, from: 'commons' }; });
 }
-async function googlePhoto(apiKey, q, near) {
+async function googlePhotos(apiKey, q, near) {
   const body = { textQuery: q, maxResultCount: 1, ...(near ? { locationBias: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: 5000 } } } : {}) };
   const s = await (await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'places.displayName,places.photos' } })).json();
-  const place = s.places?.[0], ph = place?.photos?.[0]; if (!ph) return null;
+  const place = s.places?.[0], ph = place?.photos?.[0]; if (!ph) return [];
   const m = await (await fetch(`https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=960&skipHttpRedirect=true&key=${apiKey}`)).json();
-  if (!m.photoUri) return null;
+  if (!m.photoUri) return [];
   const by = ph.authorAttributions?.[0];
-  return { src: m.photoUri, title: place.displayName?.text || q, desc: '', credit: by?.displayName ? `${by.displayName} · Google` : 'Google', page: by?.uri || '', from: 'google' };
+  return [{ src: m.photoUri, title: place.displayName?.text || q, desc: '', credit: by?.displayName ? `${by.displayName} · Google` : 'Google', page: by?.uri || '', from: 'google' }];
 }
 
 /* ---------- Reading booking confirmations ---------- */

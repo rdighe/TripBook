@@ -8,12 +8,12 @@ export const DAY_HUES = ['#e8590c', '#6741d9', '#a0522d', '#0b7285', '#c2255c', 
 export const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 export const emptyEdits = () => ({ stops: {}, order: {}, orderAt: {}, places: [], expenses: [], log: [], deleted: [], todoDone: {}, todoExtra: [],
-  notes: { text: '', by: '', at: 0 }, reservations: [], stopEdits: {}, hidden: [], meta: { at: 0 }, dayTitles: {} });
+  notes: { text: '', by: '', at: 0 }, reservations: [], stopEdits: {}, hidden: [], meta: { at: 0 }, dayTitles: {}, photoPicks: {} });
 
 /** Fill in what an older or partial edits document lacks. */
 export function normalizeEdits(e) {
   const E = { ...emptyEdits(), ...(e || {}) };
-  E.dayTitles ||= {}; E.notes ||= { text: '', by: '', at: 0 }; E.meta ||= { at: 0 };
+  E.dayTitles ||= {}; E.photoPicks ||= {}; E.notes ||= { text: '', by: '', at: 0 }; E.meta ||= { at: 0 };
   E.places = (E.places || []).map(p => (p.id ? p : { ...p, id: uid() }));
   E.expenses = (E.expenses || []).map(x => (x.id ? x : { ...x, id: uid() }));
   return E;
@@ -43,6 +43,7 @@ export function mergeEdits(E, o) {
   Object.entries(o.todoDone || {}).forEach(([k, v]) => { if (!E.todoDone[k] || (v.at || 0) > (E.todoDone[k].at || 0)) E.todoDone[k] = v; });
   Object.entries(o.stopEdits || {}).forEach(([k, v]) => { if (!E.stopEdits[k] || (v.upd || 0) > (E.stopEdits[k].upd || 0)) E.stopEdits[k] = v; });
   Object.entries(o.dayTitles || {}).forEach(([k, v]) => { if (!E.dayTitles[k] || (v.at || 0) > (E.dayTitles[k].at || 0)) E.dayTitles[k] = v; });
+  E.photoPicks ||= {}; Object.entries(o.photoPicks || {}).forEach(([k, v]) => { if (!E.photoPicks[k] || (v.at || 0) > (E.photoPicks[k].at || 0)) E.photoPicks[k] = v; });
   if ((o.notes?.at || 0) > (E.notes.at || 0)) E.notes = o.notes;
   if ((o.meta?.at || 0) > (E.meta.at || 0)) E.meta = o.meta;
   E.hidden = [...new Set([...(E.hidden || []), ...(o.hidden || [])])];
@@ -490,4 +491,12 @@ export function stopFlight(T, E, di, s) {
   if (legs.length < 2) return legs[0];
   const earlier = T.days.slice(0, di).some((d, j) => dayStops(T, E, j).some(x => x.type === 'flight' && x.title === s.title));
   return legs[earlier ? 1 : 0];
+}
+
+/* ---------- choosing photos ---------- */
+/** Everyone's photo choices, by photoKey: { hide: true } removes a place's photo, { n } shows its nth candidate. */
+export function setPhotoPick(E, me, key, name, pick) {
+  E.photoPicks ||= {};
+  E.photoPicks[key] = { ...pick, at: Date.now(), by: me };
+  logAct(E, me, pick.hide ? 'removed the photo of' : pick.n ? 'changed the photo of' : 'restored the photo of', name);
 }

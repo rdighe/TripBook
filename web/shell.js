@@ -73,23 +73,27 @@ function routeSketch(points, color, w = 300, h = 132, pad = 18) {
     `<circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="${r + 2}" fill="var(--surface)" stroke="${color}" stroke-width="${sw}"/></svg>`;
 }
 
-/* Place photos from Wikipedia (free, credited). A match must share a real word with the place's name and, when both have coordinates,
-   sit within 50 km of it; results are cached on the device, misses included. */
-const PHOTOS = LSJ.get('tb:photos3', {});
+/* Place photos, found by the TripBook server (/api/place-photo: Wikipedia, then Wikimedia Commons photos taken nearby that
+   name the place, then Google Places). Each place's candidates are cached on the device (CANDS, misses included); PHOTOS
+   holds the one to show, after the trip's choices (a removed photo, or another candidate: E.photoPicks, set by app.js). */
+const CANDS = LSJ.get('tb:photos4', {}), PHOTOS = {};
+let PHOTO_PICKS = {};
+const choosePhoto = k => { const l = CANDS[k]; if (!l) return undefined; const pk = PHOTO_PICKS[k]; return pk?.hide || !l.length ? null : l[(pk?.n || 0) % l.length]; };
+function setPhotoPicks(p) { PHOTO_PICKS = p || {}; for (const k in CANDS) PHOTOS[k] = choosePhoto(k); }
+setPhotoPicks({});
 const photoQ = []; let photoBusy = 0;
 const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
 function wikiPhoto(name, near, size = 400) {
-  const k = photoKey(name, near); if (k in PHOTOS) return Promise.resolve(PHOTOS[k]);
+  const k = photoKey(name, near); if (k in CANDS) return Promise.resolve(PHOTOS[k]);
   return new Promise(res => { photoQ.push({ k, name, near, size, res }); pumpPhotos(); });
 }
 function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length && navigator.onLine) {
     const job = photoQ.shift(); photoBusy++;
-    if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
+    if (job.k in CANDS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
     fetch(`${API}/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
-      // The server picks the photo: Wikipedia, then Wikimedia Commons photos taken nearby, then Google Places.
-      PHOTOS[job.k] = j.photo || null;
-      LSJ.set('tb:photos3', PHOTOS); job.res(PHOTOS[job.k]);
+      CANDS[job.k] = j.photos || (j.photo ? [j.photo] : []); PHOTOS[job.k] = choosePhoto(job.k);
+      LSJ.set('tb:photos4', CANDS); job.res(PHOTOS[job.k]);
     }).catch(() => job.res(null)).finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
 }
@@ -98,6 +102,7 @@ const WIKI_WIDTHS = [60, 120, 250, 330, 500, 960, 1280, 1920];
 const bigger = (src, w) => src && /\/\d+px-/.test(src) ? src.replace(/\/(\d+)px-/, `/${WIKI_WIDTHS.find(x => x >= w) || 1920}px-`) : src;
 
 /* Sheets: iOS-style bottom sheets with a grabber, Cancel/Done slots, swipe-free close by tapping the scrim. */
+const closeSheets = () => document.querySelectorAll('.sheet-bg').forEach(s => s.remove());
 function openSheet({ title = '', left = 'Close', right = '', body = '', onRight, onClose, mount }) {
   const bg = document.createElement('div'); bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-grab"></div>

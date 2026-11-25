@@ -7,34 +7,57 @@ import { kv } from './storage';
 import { legKey, photoKey } from '../core/trip';
 
 type Photo = { src: string; title: string; desc?: string; credit?: string; page?: string; from?: string } | null;
-const PHOTOS: Record<string, Photo> = kv.get('tb:photos3', {});
-const photoQ: { k: string; name: string; near: any; size: number; res: (p: Photo) => void }[] = [];
+type Pick = { hide?: boolean; n?: number };
+// Each place's candidate photos from the server, best first (an empty list when there are none).
+const PHOTOS: Record<string, NonNullable<Photo>[]> = kv.get('tb:photos4', {});
+const photoQ: { k: string; name: string; near: any; res: (p: NonNullable<Photo>[]) => void }[] = [];
 let photoBusy = 0, savePhotosT: any = null;
 
-export function wikiPhoto(name: string, near: { lat: number; lng: number } | null, size = 400): Promise<Photo> {
-  const k = photoKey(name, near); if (k in PHOTOS) return Promise.resolve(PHOTOS[k]);
-  return new Promise(res => { photoQ.push({ k, name, near, size, res }); pumpPhotos(); });
+// The open trip's photo choices (removed, or another candidate), from its shared edits (useTrip keeps them current).
+let PICKS: Record<string, Pick> = {}, picksVersion = 0;
+const pickSubs = new Set<() => void>();
+export function setPhotoPicks(p: Record<string, Pick> | undefined) {
+  const next = p || {}; if (JSON.stringify(next) === JSON.stringify(PICKS)) return;
+  PICKS = next; picksVersion++; pickSubs.forEach(f => f());
 }
+const usePicksVersion = () => useSyncExternalStore(f => { pickSubs.add(f); return () => pickSubs.delete(f); }, () => picksVersion);
+const choose = (k: string, list: NonNullable<Photo>[] | undefined): Photo | undefined => {
+  if (!list) return undefined; const pk = PICKS[k]; if (pk?.hide || !list.length) return null;
+  return list[(pk?.n || 0) % list.length];
+};
+
+function candidates(k: string, name: string, near: any): Promise<NonNullable<Photo>[]> {
+  if (k in PHOTOS) return Promise.resolve(PHOTOS[k]);
+  return new Promise(res => { photoQ.push({ k, name, near, res }); pumpPhotos(); });
+}
+/** A place's first photo (cover candidates), or null. */
+export const wikiPhoto = (name: string, near: { lat: number; lng: number } | null): Promise<Photo> => candidates(photoKey(name, near), name, near).then(l => l[0] || null);
 function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length) {
     const job = photoQ.shift()!; photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
-    api<{ photo: Photo }>(`/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`)
-      .then(j => { PHOTOS[job.k] = j.photo || null; clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos3', PHOTOS), 500); job.res(PHOTOS[job.k]); })
-      .catch(() => job.res(null))
+    api<{ photos?: NonNullable<Photo>[]; photo?: Photo }>(`/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`)
+      .then(j => { PHOTOS[job.k] = j.photos || (j.photo ? [j.photo] : []); clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos4', PHOTOS), 500); job.res(PHOTOS[job.k]); })
+      .catch(() => job.res([]))
       .finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
 }
-/** A place's photo: undefined while looking, null when there is none. */
+/** A place's photo, as the trip has chosen it: undefined while looking, null when there is none or it was removed. */
 export function usePhoto(name: string | null, near: { lat: number; lng: number } | null) {
+  return usePhotoChoice(name, near).photo;
+}
+/** A place's photo plus what can be done with it: how many candidates there are, which is showing, whether it was removed. */
+export function usePhotoChoice(name: string | null, near: { lat: number; lng: number } | null) {
   const k = name ? photoKey(name, near) : '';
-  const [p, setP] = useState<Photo | undefined>(name ? (k in PHOTOS ? PHOTOS[k] : undefined) : null);
+  usePicksVersion();
+  const [list, setList] = useState<NonNullable<Photo>[] | undefined>(name ? PHOTOS[k] : []);
   useEffect(() => {
-    if (!name) return setP(null);
-    if (k in PHOTOS) return setP(PHOTOS[k]);
-    let live = true; wikiPhoto(name, near).then(r => live && setP(r)); return () => { live = false; };
+    if (!name) return setList([]);
+    if (k in PHOTOS) return setList(PHOTOS[k]);
+    let live = true; candidates(k, name, near).then(r => live && setList(r)); return () => { live = false; };
   }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
-  return p;
+  const pk = PICKS[k] || {};
+  return { key: k, photo: name ? choose(k, list) : null, count: list?.length || 0, n: pk.n || 0, hidden: !!pk.hide };
 }
 
 /* Travel legs */
