@@ -40,10 +40,11 @@ export default function Trips() {
 
   const account = () => {
     tap();
-    const items = [...(me?.admin ? [['Members', 'members']] : []), ['Join a trip with a link', 'join'], ['Sign out', 'out'], ['Delete account', 'del'], ['Cancel', 'cancel']];
+    const items = [['Go to FlightView', 'fv'], ...(me?.admin ? [['Members', 'members']] : []), ['Join a trip with a link', 'join'], ['Sign out', 'out'], ['Delete account', 'del'], ['Cancel', 'cancel']];
     ActionSheetIOS.showActionSheetWithOptions({ title: session?.name || session?.email, message: me?.admin && waiting ? `${waiting} waiting for approval` : undefined,
       options: items.map(i => i[0]), cancelButtonIndex: items.length - 1, destructiveButtonIndex: items.findIndex(i => i[1] === 'del') }, i => {
       const a = items[i]?.[1];
+      if (a === 'fv') Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'));
       if (a === 'members') router.push('/members');
       if (a === 'join') Alert.prompt('Join a trip', 'Paste the invite link a tripmate sent you.', v => { const code = (v || '').trim().split('/').pop(); if (code && /^[a-f0-9]{8,40}$/.test(code)) router.push(`/join/${code}`); });
       if (a === 'out') saveSession(null).then(() => router.replace('/signin'));
@@ -62,8 +63,6 @@ export default function Trips() {
         <View style={st.top}>
           <View style={st.brand} accessibilityRole="header" accessibilityLabel="TripBook"><SvgXml xml={LOGO_SVG} width={62} height={37} /><Text style={[st.brandText, { color: c.ink }]}>TripBook</Text></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Pressable onPress={() => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/'))} accessibilityLabel="Go to FlightView" hitSlop={8}
-              style={[st.fv, { backgroundColor: '#1B1A17' }]}><Text style={st.fvText}>GO TO FLIGHTVIEW</Text><Icon name="arrow.right" size={12} color="#D9472F" weight="bold" /></Pressable>
             <Pressable onPress={account} accessibilityLabel="Account" hitSlop={6}>
               <Avatar m={{ name: session?.name, email: session?.email }} size={38} />
               {waiting ? <View style={[st.badge, { backgroundColor: c.coral, borderColor: c.ground }]}><Text style={st.badgeText}>{waiting}</Text></View> : null}
@@ -111,8 +110,6 @@ const st = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingBottom: 14 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   brandText: { fontSize: 24, fontWeight: '800', letterSpacing: -0.6 },
-  fv: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: 10, borderRadius: 8 },
-  fvText: { color: '#D9472F', fontSize: 11, fontWeight: '800', letterSpacing: 2.2, fontFamily: 'Menlo' },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 19, height: 19, borderRadius: 10, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
   badgeText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   h: { paddingHorizontal: 20, marginBottom: 12, marginTop: 6 },
