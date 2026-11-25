@@ -50,6 +50,8 @@ node tools/import-trip.mjs south-africa you@gmail.com partner@gmail.com:editor
 ```sh
 npm run deploy:web       # build + upload the site
 npm run deploy:server    # when anything in server/ changes (and apply schema.sql with wrangler d1 execute)
+npm run deploy:foodscape # build + put the site on foodscape.blog/travel/tripbook/ (commits to the foodscape.blog repo
+                         # at ~/Documents/GitHub/foodscape.blog, or FOODSCAPE_DIR, and deploys its Firebase Hosting)
 ```
 
 **Publish to the iPhone app**

@@ -8,7 +8,8 @@
     "deploy:web": "npm run build && node tools/deploy-web.mjs",
     "deploy:server": "cd server && wrangler deploy",
     "import": "node tools/import-trip.mjs",
-    "export:foodscape": "npm run build && node tools/export-web.mjs ../foodscape.blog/public/travel/tripbook"
+    "export:foodscape": "npm run build && node tools/export-web.mjs ${FOODSCAPE_DIR:-$HOME/Documents/GitHub/foodscape.blog}/public/travel/tripbook",
+    "deploy:foodscape": "npm run build && node tools/deploy-foodscape.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.166.0"
