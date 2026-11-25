@@ -1,6 +1,7 @@
 // Sign in: Google (through the system browser) or Apple (native). New accounts land on the waitlist.
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { Image } from 'expo-image';
+import { SvgXml } from 'react-native-svg';
+import { LOGO_SVG_WHITE } from '../components/logoSvg';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -29,7 +30,7 @@ export default function SignIn() {
         <View style={st.sketch} pointerEvents="none">
           <RouteSketch points={[[-33.92, 18.42], [-34.42, 19.24], [-34.06, 20.3], [-34.03, 23.05], [-33.96, 25.6], [-33.44, 25.75], [-32.3, 24.5]]} color="#fff" w={340} h={220} pad={16} fill={c.coral} />
         </View>
-        <Image source={require('../../assets/brand-192.png')} style={st.logo} />
+        <SvgXml xml={LOGO_SVG_WHITE} width={124} height={74} style={{ marginBottom: 16, marginLeft: -6 }} accessibilityLabel="TripBook" />
         <Text style={st.title}>TripBook</Text>
         <Text style={st.lede}>Plan trips together. Every day, booking and expense in one place.</Text>
       </View>
@@ -55,7 +56,6 @@ export default function SignIn() {
 const st = StyleSheet.create({
   hero: { flex: 1, paddingHorizontal: 28, justifyContent: 'flex-end', paddingBottom: 36, overflow: 'hidden' },
   sketch: { position: 'absolute', top: 90, left: 20, right: 20, height: 240, opacity: 0.4 },
-  logo: { width: 64, height: 64, borderRadius: 16, marginBottom: 18 },
   title: { color: '#fff', fontSize: 40, fontWeight: '800', letterSpacing: -1 },
   lede: { color: 'rgba(255,255,255,.92)', fontSize: 18, lineHeight: 24, marginTop: 8, maxWidth: 320 },
   body: { paddingHorizontal: 24, paddingTop: 28 },
