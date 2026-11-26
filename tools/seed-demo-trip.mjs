@@ -1,7 +1,10 @@
-// Seed the LOCAL TripBook server (wrangler dev on 127.0.0.1:8787) with a sample trip for App Store screenshots.
+// Give the App Review demo account a sample trip ("Cape Town & Kruger", Dec 12–20): places with map positions, flights,
+// stays, a car, restaurants, expenses in rand, Places to visit, checklists and notes.
+//   TRIPBOOK_SERVER=https://tripbook.rohandighe1.workers.dev REVIEW_EMAIL=… REVIEW_PASSWORD=… node tools/seed-demo-trip.mjs
+// or, for a local server (wrangler dev), node tools/seed-demo-trip.mjs server/.dev.vars. Each run adds another copy.
 import { readFileSync } from 'node:fs';
-const S = 'http://127.0.0.1:8787';
-const vars = Object.fromEntries(readFileSync(process.argv[2], 'utf8').trim().split('\n').map(l => l.split('=')));
+const S = process.env.TRIPBOOK_SERVER || 'http://127.0.0.1:8787';
+const vars = process.argv[2] ? Object.fromEntries(readFileSync(process.argv[2], 'utf8').trim().split('\n').map(l => l.split('='))) : { REVIEW_EMAIL: process.env.REVIEW_EMAIL, REVIEW_PASSWORD: process.env.REVIEW_PASSWORD };
 const j = async (path, opt = {}) => { const r = await fetch(S + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(opt.headers || {}) } }); const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + JSON.stringify(b)); return b; };
 const sess = await j('/api/auth/review', { method: 'POST', body: JSON.stringify({ email: vars.REVIEW_EMAIL, password: vars.REVIEW_PASSWORD }) });
 const auth = { Authorization: 'Bearer ' + sess.token };
