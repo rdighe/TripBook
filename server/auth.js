@@ -11,6 +11,10 @@
 // its signature against Apple's published keys and that it was issued to this app, then returns {token, email, name}.
 //
 // Sessions: an HS256 JWT signed with AUTH_SESSION_SECRET, sent as "Authorization: Bearer <token>", valid 90 days.
+// "Sign out everywhere" (POST /api/me/signout-all, api.js) sets users.sessions_after; tokens issued before it stop
+// working (and within a minute in FlightView, which caches answers that long).
+
+import { limited, clientIp } from './ratelimit.js';
 
 const enc = new TextEncoder();
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -77,18 +81,27 @@ export async function authenticate(req, env) {
   if (scheme !== 'Bearer' || !value || !env.AUTH_SESSION_SECRET) return null;
   try {
     const p = await verifyJwt(env.AUTH_SESSION_SECRET, value, SESSION_ISSUER);
-    const row = await env.DB.prepare('SELECT user_id, email, name, status FROM users WHERE auth_sub = ?').bind(p.sub).first();
-    return row ? account(env, row) : null;
+    // SELECT * so this keeps working before the sessions_after column exists (schema.sql).
+    const row = await env.DB.prepare('SELECT * FROM users WHERE auth_sub = ?').bind(p.sub).first();
+    if (!row || (row.sessions_after && (p.iat || 0) * 1000 < row.sessions_after)) return null; // signed out everywhere since
+    return account(env, row);
   } catch { return null; }
 }
 
 const firstName = n => String(n || '').trim().split(/\s+/)[0] || '';
 
-/** Return URLs a session token may be handed to: this site, or the app's own scheme. */
+/** Return URLs a session token may be handed to: this site, the app pages on the sites in ALLOWED_RETURN_PREFIXES
+ *  (e.g. only foodscape.blog/travel/, not the rest of that site, whose other pages load third-party scripts), or the
+ *  apps' own schemes. */
 export function isAllowedRedirect(redirect, env, selfOrigin) {
   let u; try { u = new URL(redirect); } catch { return false; }
   const scheme = u.protocol.slice(0, -1);
-  if (scheme === 'https' || scheme === 'http') return u.origin === selfOrigin || (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).includes(u.origin);
+  if (scheme === 'https' || scheme === 'http') {
+    if (u.origin === selfOrigin) return true;
+    if (u.username || u.password) return false;
+    const here = u.origin + u.pathname; // normalized by URL: no "..", no encoded slashes left to play with
+    return (env.ALLOWED_RETURN_PREFIXES || '').split(',').map(s => s.trim()).filter(Boolean).some(p => here.startsWith(p));
+  }
   return (env.APP_SCHEMES || 'tripbook').split(',').map(s => s.trim()).includes(scheme);
 }
 
@@ -187,6 +200,8 @@ const safeEqual = async (a, b) => {
 export async function reviewSignIn(req, env) {
   const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   if (!env.REVIEW_EMAIL || !env.REVIEW_PASSWORD || !env.AUTH_SESSION_SECRET) return json({ error: 'Not available' }, 404);
+  // Guessing the password: 10 tries per address per 15 minutes, 100 a day in all.
+  if (await limited(env, `review:${clientIp(req)}`, 10, 15 * 60e3) || await limited(env, 'review:all', 100, 864e5)) return json({ error: 'Too many tries; wait a few minutes' }, 429);
   let body; try { body = await req.json(); } catch { return json({ error: 'Enter the email and password' }, 400); }
   const okEmail = await safeEqual(String(body.email || '').trim().toLowerCase(), env.REVIEW_EMAIL.trim().toLowerCase());
   const okPass = await safeEqual(body.password || '', env.REVIEW_PASSWORD);

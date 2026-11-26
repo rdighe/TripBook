@@ -138,7 +138,15 @@ async function apiFetch(path, opt = {}) {
 }
 /* On foodscape.blog, /travel/ is the sign-in page shared with FlightView (same account, same stored session). */
 const HOSTED = !NATIVE && API !== '' && /^\/travel\//.test(BASE);
-function signOut() { LS.del('tb:session'); LS.del('tb:c:trips'); LS.del('tb:c:me'); location.replace(HOSTED ? '/travel/' : BASE); }
+/* Signing out leaves nothing personal behind on a shared computer: the session (shared with FlightView on
+   foodscape.blog), cached trips and flights, each trip's local copy, and the offline tickets, files and map tiles.
+   Only the theme choice stays. */
+function signOut() {
+  try { for (const k of Object.keys(localStorage)) if (/^(tb|fv):/.test(k) && !/:theme$/.test(k)) localStorage.removeItem(k); } catch {}
+  const leave = () => location.replace(HOSTED ? '/travel/' : BASE);
+  const wipe = typeof caches === 'undefined' ? Promise.resolve() : Promise.all(['tb-docs', 'tb-tiles', 'fv-tiles'].map(c => caches.delete(c).catch(() => {})));
+  Promise.race([wipe, new Promise(r => setTimeout(r, 1500))]).then(leave, leave);
+}
 const go = (q = '') => location.assign(BASE + q);
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
@@ -225,8 +233,13 @@ async function showHome() {
         { label: 'Join a trip with a link', icon: 'people', value: 'join' },
         { label: 'Appearance', icon: 'layers', value: 'theme' },
         { label: 'Sign out', icon: 'signout', value: 'out' },
+        { label: 'Sign out everywhere', icon: 'signout', value: 'outall', sub: 'Every phone and browser, TripBook and FlightView' },
         { label: 'Delete account', icon: 'trash', value: 'del', danger: true, sub: 'Removes you and trips only you are on' }]);
       if (a === 'out') signOut();
+      if (a === 'outall') {
+        if (!confirm('Sign out of TripBook and FlightView on every phone and browser, including this one?')) return;
+        try { await apiFetch('/api/me/signout-all', { method: 'POST' }); signOut(); } catch (err) { toast(err.message); }
+      }
       if (a === 'members') membersSheet();
       if (a === 'theme') appearanceSheet();
       if (a === 'join') { const v = prompt('Paste the invite link'); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }

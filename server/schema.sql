@@ -24,11 +24,13 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'active',  -- 'waiting' (new sign-ups, until approved) | 'active' | 'denied'
-  decided INTEGER                         -- when an admin last approved or declined
+  decided INTEGER,                        -- when an admin last approved or declined
+  sessions_after INTEGER                  -- "Sign out everywhere": sessions issued before this (ms) no longer work
 );
 CREATE INDEX IF NOT EXISTS users_email ON users (email);
 -- Databases created before the waitlist: ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
 --                                        ALTER TABLE users ADD COLUMN decided INTEGER;
+-- Databases created before "Sign out everywhere": ALTER TABLE users ADD COLUMN sessions_after INTEGER;
 
 -- Trips: `data` is the trip document (days, places, reservations, budget, ...).
 CREATE TABLE IF NOT EXISTS tb_trips (
@@ -82,3 +84,10 @@ CREATE TABLE IF NOT EXISTS tb_files (
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tb_files_trip ON tb_files (trip_id);
+
+-- Rate limits (ratelimit.js): uses of `key` in the window that ends at `reset` (ms).
+CREATE TABLE IF NOT EXISTS tb_rate (
+  key TEXT PRIMARY KEY,
+  reset INTEGER NOT NULL,
+  n INTEGER NOT NULL
+);

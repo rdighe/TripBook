@@ -36,6 +36,23 @@ wrangler secret put MAPKIT_PRIVATE_KEY   # paste the whole .p8 file
 ```
 (or `MAPKIT_TOKEN` with a token made under Maps tokens in the developer account). No redeploy is needed after adding secrets.
 
+**Security notes.** Attachments are written by tripmates, so the server only lets PDFs, common images and plain text
+open in place; everything else (HTML, SVG...) is served as a download, sandboxed (`safeType` in `server/api.js`, and the
+same list in `web/app.js`). Google sign-in only hands a session to this site, the apps' schemes, and the pages in
+`ALLOWED_RETURN_PREFIXES` (just foodscape.blog's `/travel/`, whose other pages load third-party scripts). "Sign out
+everywhere" sets `users.sessions_after`. The App Review sign-in, the assistant, reading confirmations and uploads are
+rate-limited (`server/ratelimit.js`, table `tb_rate`); trips hold up to 1 GB of files. Deleting an account first deletes
+the person's FlightView data through the `FLIGHTVIEW` binding, and stops if that fails.
+
+**Applying the November 2026 security changes** (once, before or with `npm run deploy:server`):
+```sh
+cd server
+wrangler d1 execute trip-sync --remote --command "ALTER TABLE users ADD COLUMN sessions_after INTEGER"
+wrangler d1 execute trip-sync --remote --file schema.sql   # creates tb_rate; everything else is IF NOT EXISTS
+```
+Deploy FlightView's server first (so it accepts account deletion from waitlisted people), then this one. Until the
+column exists, sign-in keeps working but "Sign out everywhere" fails; until `tb_rate` exists, nothing is rate-limited.
+
 ## Common tasks
 
 Plaintext `trip.json` and `docs-src/` are git-ignored. **Never commit them.**

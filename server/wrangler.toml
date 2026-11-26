@@ -32,6 +32,9 @@ WAITLIST = "on"
 APP_SCHEMES = "tripbook,flightview"
 # Other sites that host the web app or share its accounts (FlightView): CORS for the API, and where Google sign-in may return to.
 ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog,https://flightview.rohandighe1.workers.dev"
+# Where Google sign-in may hand a session to on those sites: only the app pages (foodscape.blog's other pages load
+# third-party scripts). This site itself and the apps' schemes (APP_SCHEMES) are always allowed.
+ALLOWED_RETURN_PREFIXES = "https://foodscape.blog/travel/,https://www.foodscape.blog/travel/,https://flightview.rohandighe1.workers.dev/"
 # Google sign-in from these sites (and the iOS apps, by scheme) returns through the site's own page, so Google's screen names that site.
 # Each page must be listed as an authorized redirect URI on the Google OAuth client.
 GOOGLE_RETURN_PAGES = "https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/,tripbook:=https://foodscape.blog/travel/auth/,flightview:=https://foodscape.blog/travel/auth/"

@@ -7,7 +7,7 @@
 // It also brings over changes made on phones with the original password-based page (legacy sync, which the
 // trip's syncKey can read), and uploads docs-src/*.pdf as the trip's documents.
 // Needs wrangler and a Cloudflare API token (CLOUDFLARE_API_TOKEN).
-import { readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -67,8 +67,10 @@ const stmts = [
   ...states.map(s => `INSERT INTO tb_states (trip_id, device, user_id, by_name, data, updated) VALUES (${q(tripId)}, ${q(s.device)}, NULL, ${q(s.by)}, ${q(s.data)}, ${now});`)
 ];
 const file = join(tmpdir(), `tripbook-import-${now}.sql`);
-writeFileSync(file, stmts.join('\n'));
-run(['d1', 'execute', 'trip-sync', TARGET, '--file', file, ...(LOCAL ? [] : ['-y'])]);
+// The SQL holds the whole trip in plain text: readable only by you, and removed straight after.
+writeFileSync(file, stmts.join('\n'), { mode: 0o600 });
+try { run(['d1', 'execute', 'trip-sync', TARGET, '--file', file, ...(LOCAL ? [] : ['-y'])]); }
+finally { rmSync(file, { force: true }); }
 
 // Documents.
 const docsDir = join(DIR, 'docs-src');

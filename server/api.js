@@ -2,6 +2,7 @@
 //
 //   GET    /api/me                         -> {user}
 //   DELETE /api/me                         delete the account (see deleteAccount)
+//   POST   /api/me/signout-all             sign out every device (tokens issued before now stop working)
 //   GET    /api/trips                      -> {trips: [{id, title, start, end, role, members}]}
 //   POST   /api/trips {title, start, end}  -> {id}            create a trip (you are its owner)
 //   GET    /api/trips/:id                  -> {trip, role, members}
@@ -24,9 +25,24 @@
 //   POST   /api/trips/:id/extract?name= (raw PDF, .eml or image) -> {bookings}   read a confirmation, editors and owners
 import { mapkitConfigured, mapkitToken } from './mapkit.js';
 import { authenticate, isAdmin } from './auth.js';
+import { limited } from './ratelimit.js';
 
 const MAX_STATE = 1024 * 1024;
 const MAX_FILE = 20 * 1024 * 1024;
+const MAX_TRIP_FILES = 1024 * 1024 * 1024; // all of one trip's attachments together
+
+/* Attachments are written by tripmates, so they are never served as something a browser would run: only these types
+   keep their type and open in place; anything else (HTML, SVG, XML, scripts...) is served as a download of raw bytes.
+   The response is also sandboxed (CSP) and never sniffed. web/app.js applies the same list when it opens a file. */
+const INLINE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'text/plain']);
+export const safeType = t => { const x = String(t || '').split(';')[0].trim().toLowerCase(); return INLINE_TYPES.has(x) ? x : 'application/octet-stream'; };
+const fileHeaders = (type, name) => {
+  const t = safeType(type), inline = t !== 'application/octet-stream';
+  return { 'Content-Type': t === 'text/plain' ? 'text/plain; charset=utf-8' : t,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name || 'file')}`,
+    'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox", 'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=86400', 'X-Robots-Tag': 'noindex' };
+};
 const ROLES = { viewer: 1, editor: 2, owner: 3 };
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
@@ -63,6 +79,21 @@ async function members(env, tripId) {
 }
 const roleOf = async (env, tripId, userId) => (await env.DB.prepare('SELECT role FROM tb_members WHERE trip_id = ? AND user_id = ?').bind(tripId, userId).first())?.role || null;
 
+/* The person's FlightView data (flights, friends, push tokens, inbox) goes with the account: FlightView signs in with
+   TripBook accounts, so ask it to delete, with the person's own session, before the account itself is gone. */
+async function deleteFlightViewData(env, req) {
+  const auth = req.headers.get('Authorization') || '';
+  if (!env.FLIGHTVIEW || !/^Bearer\s/.test(auth)) return true; // local dev sign-in, or no FlightView bound
+  try {
+    const r = await env.FLIGHTVIEW.fetch(new Request('https://flightview/api/me', { method: 'DELETE', headers: { Authorization: auth, Accept: 'application/json' } }));
+    if (r.ok) return true;
+    // A FlightView that turns waitlisted accounts away (before it let them delete) holds nothing for them.
+    if (r.status === 403 && (await r.json().catch(() => ({}))).waitlist) return true;
+    console.error('FlightView DELETE /api/me', r.status);
+  } catch (e) { console.error('FlightView DELETE /api/me', e.message); }
+  return false;
+}
+
 export async function deleteAccount(env, userId) {
   const { results } = await env.DB.prepare(`SELECT m.trip_id, m.role,
       (SELECT o.user_id FROM tb_members o WHERE o.trip_id = m.trip_id AND o.user_id <> ?1 ORDER BY o.role = 'editor' DESC, o.joined LIMIT 1) AS heir
@@ -87,7 +118,14 @@ export async function handleApi(req, env, url) {
 
   if (path[0] === 'me') {
     if (M === 'GET') return json({ user: { id: me.userId, email: me.email, name: me.name, status: me.status, admin: me.admin } });
-    if (M === 'DELETE') { await deleteAccount(env, me.userId); return json({ ok: true }); }
+    if (M === 'DELETE' && !path[1]) {
+      if (!(await deleteFlightViewData(env, req))) return err(502, "Your FlightView flights couldn't be deleted, so nothing was deleted yet; try again in a moment");
+      await deleteAccount(env, me.userId); return json({ ok: true });
+    }
+    if (M === 'POST' && path[1] === 'signout-all') {
+      await env.DB.prepare('UPDATE users SET sessions_after = ? WHERE user_id = ?').bind(Math.floor(Date.now() / 1000) * 1000, me.userId).run();
+      return json({ ok: true });
+    }
   }
   // Waiting or declined: nothing else until an admin approves the account (auth.js, the waitlist).
   if (me.status !== 'active') return waitlisted(me);
@@ -229,22 +267,26 @@ export async function handleApi(req, env, url) {
     if (!/^[\w.-]{1,80}$/.test(path[3])) return err(404, 'Not found');
     const pdf = await env.SITE.get(`doc:${tripId}:${path[3]}`, 'arrayBuffer');
     if (!pdf) return err(404, 'Document not found');
-    return new Response(pdf, { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=86400', 'X-Robots-Tag': 'noindex' } });
+    return new Response(pdf, { headers: fileHeaders('application/pdf', path[3] + '.pdf') });
   }
 
   if (sub === 'files') {
     const fid = path[3];
     if (!fid && M === 'GET') {
       const { results } = await env.DB.prepare('SELECT file_id AS id, name, type, size, res, by_name AS by, created FROM tb_files WHERE trip_id = ? ORDER BY created DESC').bind(tripId).all();
-      return json({ files: results });
+      return json({ files: results.map(f => ({ ...f, type: safeType(f.type) })) });
     }
     if (!fid && M === 'POST') {
       if (!can('editor')) return err(403, 'Viewers cannot add files');
       const name = String(url.searchParams.get('name') || 'file').replace(/[\/\\\0]/g, '').slice(0, 120) || 'file';
       const res = String(url.searchParams.get('res') || '').slice(0, 64);
-      const type = (req.headers.get('Content-Type') || 'application/octet-stream').split(';')[0].slice(0, 100);
+      const type = safeType(req.headers.get('Content-Type'));
       const len = Number(req.headers.get('Content-Length') || 0); if (len > MAX_FILE) return err(413, 'Files can be up to 20 MB');
+      if (await limited(env, `upload:${me.userId}`, 200, 864e5)) return err(429, 'That is a lot of files for one day; try again tomorrow');
+      const used = (await env.DB.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM tb_files WHERE trip_id = ?').bind(tripId).first())?.n || 0;
+      if (used + Math.max(len, 0) > MAX_TRIP_FILES) return err(413, 'This trip has 1 GB of files already; delete some first');
       const bytes = await req.arrayBuffer(); if (!bytes.byteLength) return err(400, 'Empty file'); if (bytes.byteLength > MAX_FILE) return err(413, 'Files can be up to 20 MB');
+      if (used + bytes.byteLength > MAX_TRIP_FILES) return err(413, 'This trip has 1 GB of files already; delete some first');
       const id = rid(8), now = Date.now();
       await env.SITE.put(`file:${tripId}:${id}`, bytes);
       await env.DB.prepare('INSERT INTO tb_files (file_id, trip_id, name, type, size, res, by_user, by_name, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -256,7 +298,7 @@ export async function handleApi(req, env, url) {
       if (!f) return err(404, 'File not found');
       if (M === 'GET') {
         const bytes = await env.SITE.get(`file:${tripId}:${fid}`, 'arrayBuffer'); if (!bytes) return err(404, 'File not found');
-        return new Response(bytes, { headers: { 'Content-Type': f.type, 'Content-Disposition': `inline; filename="${encodeURIComponent(f.name)}"`, 'Cache-Control': 'private, max-age=86400' } });
+        return new Response(bytes, { headers: fileHeaders(f.type, f.name) }); // f.type may predate safeType: re-checked here
       }
       if (M === 'DELETE') {
         if (!can('editor')) return err(403, 'Viewers cannot delete files');
@@ -267,9 +309,16 @@ export async function handleApi(req, env, url) {
     }
   }
 
-  if (sub === 'assist' && M === 'POST') return assist(env, tripId, me, await body());
+  if (sub === 'assist' && M === 'POST') {
+    if (await limited(env, `assist:${me.userId}`, 60, 3600e3)) return err(429, 'That is a lot of questions for one hour; try again a little later');
+    return assist(env, tripId, me, await body());
+  }
   if (sub === 'flightview' && M === 'GET') { if (!can('editor')) return err(403, 'Viewers cannot add reservations'); return flightviewFlights(env, req, tripId); }
-  if (sub === 'extract' && M === 'POST') { if (!can('editor')) return err(403, 'Viewers cannot add reservations'); return extract(env, tripId, req, url); }
+  if (sub === 'extract' && M === 'POST') {
+    if (!can('editor')) return err(403, 'Viewers cannot add reservations');
+    if (await limited(env, `extract:${me.userId}`, 40, 3600e3)) return err(429, 'That is a lot of confirmations for one hour; try again a little later');
+    return extract(env, tripId, req, url);
+  }
 
   return err(404, 'Not found');
 }

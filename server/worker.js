@@ -23,6 +23,8 @@ async function serveStatic(req, env, url) {
     'Content-Type': TYPES[ext] || 'application/octet-stream',
     'Cache-Control': fresh ? 'no-cache' : 'public, max-age=300',
     'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Content-Type-Options': 'nosniff',
+    // Pages: no plugins, no <base> rewriting, and no framing by other sites (clickjacking).
+    ...(ext === 'html' ? { 'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } : {}),
     'Access-Control-Allow-Origin': '*'
   } });
 }

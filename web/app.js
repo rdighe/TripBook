@@ -1030,9 +1030,17 @@ $('#filePick').onchange = async e => {
   }
   $$('.sheet-bg').forEach(s => s.remove()); await loadFiles(); refreshAll();
 };
+/* Files come from tripmates, so only types a browser shows without running anything (the same list as the server's
+   safeType in server/api.js) open in a tab; anything else, such as HTML or SVG, is saved as a download. A blob: URL
+   belongs to this site, so opening an HTML file here would let it read your session. */
+const INLINE_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'text/plain'];
 async function openBlob(blob, name, type) {
-  if (NATIVE) { postNative({ type: 'open', name, mime: type || blob.type || 'application/octet-stream', b64: b64(await blob.arrayBuffer()) }); return; }
-  const url = URL.createObjectURL(blob); window.open(url, '_blank') || (location.href = url); setTimeout(() => URL.revokeObjectURL(url), 120000);
+  const t = String(type || blob.type || '').split(';')[0].trim().toLowerCase(), safe = INLINE_TYPES.includes(t) ? t : 'application/octet-stream';
+  if (NATIVE) { postNative({ type: 'open', name, mime: safe, b64: b64(await blob.arrayBuffer()) }); return; }
+  const url = URL.createObjectURL(new Blob([blob], { type: safe }));
+  if (safe === 'application/octet-stream') { const a = document.createElement('a'); a.href = url; a.download = name || 'file'; document.body.append(a); a.click(); a.remove(); }
+  else window.open(url, '_blank') || (location.href = url);
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 async function cachedBytes(url) {
   let c = null; try { c = await caches.open('tb-docs'); const hit = await c.match(url); if (hit) return hit.blob(); } catch {}
