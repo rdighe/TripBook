@@ -126,6 +126,31 @@ function actionSheet(title, items) {
   });
 }
 
+/* Asking and confirming in the page, never with the browser's prompt() and confirm(). In the iPhone app those are
+   native alerts that the web view has to present, and when one fails to appear the page waits for it forever: a frozen
+   app (the Budget page's "Set budget" did this). These sheets work the same on the website and in the app.
+   Both resolve when the sheet closes: confirmSheet with true or false, askSheet with the text or null (cancelled). */
+function confirmSheet(title, text, yes = 'OK', { danger = false } = {}) {
+  return new Promise(res => {
+    let answer = false;
+    openSheet({ title, left: 'Cancel', onClose: () => res(answer),
+      body: `${text ? `<p class="t-sub" style="margin:0 2px 16px;white-space:pre-line">${esc(text)}</p>` : ''}<button type="button" class="btn ${danger ? 'danger' : 'black'} wide" data-confirm-yes>${esc(yes)}</button>`,
+      mount: api => api.el.querySelector('[data-confirm-yes]').addEventListener('click', e => { e.stopPropagation(); answer = true; api.close(); }) });
+  });
+}
+function askSheet(title, { text = '', value = '', placeholder = '', inputmode = 'text', ok = 'Done', readonly = false } = {}) {
+  return new Promise(res => {
+    let answer = null;
+    openSheet({ title, left: 'Cancel', right: readonly ? '' : ok, onClose: () => res(answer), onRight: api => api.el.querySelector('form').requestSubmit(),
+      body: `<form>${text ? `<p class="t-sub" style="margin:0 2px 12px">${esc(text)}</p>` : ''}<input class="field" name="v" value="${esc(String(value ?? ''))}" placeholder="${esc(placeholder)}" inputmode="${inputmode}" autocomplete="off" ${readonly ? 'readonly' : 'autofocus'} style="width:100%"><button hidden></button></form>`,
+      mount: api => {
+        const f = api.el.querySelector('form'), input = f.v;
+        f.onsubmit = e => { e.preventDefault(); if (readonly) return; answer = input.value; api.close(); };
+        if (readonly) setTimeout(() => { input.focus(); input.select(); }, 80);
+      } });
+  });
+}
+
 /* ---------- session & API ---------- */
 const session = () => LSJ.get('tb:session', null);
 function authHeader() { const s = session(); return s?.token ? 'Bearer ' + s.token : s?.dev ? 'Dev ' + s.dev : ''; }
@@ -144,7 +169,7 @@ const go = (q = '') => location.assign(BASE + q);
 async function shareLink(title, text, url) {
   if (NATIVE) return postNative({ type: 'share', title, message: `${text}\n${url}`, url });
   if (navigator.share) { try { await navigator.share({ title, text, url }); return; } catch {} }
-  try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { prompt('Copy this invite link', url); }
+  try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { askSheet('Copy this invite link', { value: url, readonly: true }); }
 }
 
 /* ---------- sign-in ---------- */
@@ -215,10 +240,10 @@ async function showHome() {
       if (a === 'out') signOut();
       if (a === 'members') membersSheet();
       if (a === 'theme') appearanceSheet();
-      if (a === 'join') { const v = prompt('Paste the invite link'); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }
+      if (a === 'join') { const v = await askSheet('Join a trip', { text: 'Paste the invite link a tripmate sent you.', placeholder: 'https://…/join/…', inputmode: 'url', ok: 'Join' }); const code = (v || '').trim().split('/').pop(); if (code) go('join/' + code); }
       if (a === 'del') {
-        if (!confirm('Delete your TripBook account? Trips only you are on are deleted. Trips you share stay with your tripmates.')) return;
-        if (prompt('Type DELETE to confirm') !== 'DELETE') return;
+        if (!(await confirmSheet('Delete your account?', 'Trips only you are on are deleted. Trips you share stay with your tripmates.', 'Continue', { danger: true }))) return;
+        if ((await askSheet('Type DELETE to confirm', { placeholder: 'DELETE', ok: 'Delete account' }))?.trim() !== 'DELETE') return;
         try { await apiFetch('/api/me', { method: 'DELETE' }); toast('Account deleted'); signOut(); } catch (err) { toast(err.message); }
       }
     }
@@ -248,7 +273,7 @@ function showWaitlist(status) {
     const a = e.target.closest('[data-wl]')?.dataset.wl;
     if (a === 'check') return location.replace(BASE + location.search);
     if (a === 'out') return signOut();
-    if (a === 'del' && confirm('Delete your account? You leave the waitlist, and nothing is kept.')) { try { await fetch(API + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {} signOut(); }
+    if (a === 'del' && await confirmSheet('Delete your account?', 'You leave the waitlist, and nothing is kept.', 'Delete account', { danger: true })) { try { await fetch(API + '/api/me', { method: 'DELETE', headers: { Authorization: authHeader() } }); } catch {} signOut(); }
   };
   // Approved while the app was open in the background: let them in when they come back.
   document.addEventListener('visibilitychange', async () => {
@@ -279,7 +304,7 @@ async function membersSheet() {
     box.addEventListener('click', async e => {
       const b = e.target.closest('[data-mem]'); if (!b) return;
       const m = list.find(x => String(x.id) === b.dataset.mem), to = b.dataset.to;
-      if (to === 'denied' && m.status === 'active' && !confirm(`Remove ${m.name || m.email}'s access? Their trips and flights stay, but they can't open the apps until you approve them again.`)) return;
+      if (to === 'denied' && m.status === 'active' && !(await confirmSheet(`Remove ${m.name || m.email}'s access?`, "Their trips and flights stay, but they can't open the apps until you approve them again.", 'Remove access', { danger: true }))) return;
       b.disabled = true;
       try { await apiFetch(`/api/admin/members/${m.id}`, { method: 'POST', body: JSON.stringify({ status: to }) }); toast(to === 'active' ? `${m.name || m.email} can use TripBook and FlightView` : to === 'denied' ? 'Access removed' : 'Moved back to the waitlist'); }
       catch (err) { toast(err.message); }
