@@ -16,6 +16,12 @@ import { reloadFiles } from '../../../lib/useFiles';
 import { type, useColors } from '../../../lib/theme';
 import { useTrip, useTripId } from '../../../lib/useTrip';
 
+/** What the form asks, by kind (as web/app.js RES_FIELDS). */
+const FIELDS: Record<string, { title: string; ph: string; date: string; time: string; until: string; untilTime: string }> = {
+  flight: { title: 'Flight no.', ph: 'UA 990', date: 'Departs', time: 'Departure', until: 'Arrives', untilTime: 'Arrival' },
+  lodging: { title: 'Name', ph: 'Hotel, lodge or rental', date: 'Check-in', time: 'Check-in time', until: 'Check-out', untilTime: 'Check-out time' },
+  other: { title: 'Name', ph: 'Restaurant, tour or activity', date: 'Date', time: 'Time', until: 'Until', untilTime: 'Until time' },
+};
 type F = { kind: string; title: string; from: string; to: string; conf: string; date: string; time: string; until: string; untilTime: string; address: string; phone: string; details: string; amt: string; cur: string; paid: boolean; toDay: boolean };
 
 export default function AddReservation() {
@@ -24,6 +30,7 @@ export default function AddReservation() {
   const local = T ? core.localCur(T, E) : 'USD', people = members.map(m => core.personName(m));
   const [f, setF] = useState<F>({ kind, title: '', from: '', to: '', conf: '', date: T?.start || '', time: '', until: '', untilTime: '', address: '', phone: '', details: '', amt: '', cur: local, paid: true, toDay: true });
   const set = (p: Partial<F>) => setF(x => ({ ...x, ...p }));
+  const L = FIELDS[f.kind] || FIELDS.other;
   const [place, setPlace] = useState<Found | null>(null), [hits, setHits] = useState<Found[]>([]), [addrFocus, setAddrFocus] = useState(false);
   const [found, setFound] = useState<any[] | null>(null), [file, setFile] = useState<Picked | null>(null), [pick, setPick] = useState(0);
   const [fv, setFv] = useState<any[] | null>(null), [fvPick, setFvPick] = useState<Set<number>>(new Set());
@@ -75,7 +82,8 @@ export default function AddReservation() {
     router.back();
   };
   const save = async () => {
-    if (!f.title.trim()) return Alert.alert('Add a name', 'The hotel, flight number or restaurant.');
+    if (!f.title.trim()) return Alert.alert(f.kind === 'flight' ? 'Add the flight number' : 'Add a name', f.kind === 'flight' ? 'Like UA 990.' : 'The hotel, restaurant or activity.');
+    if (f.kind === 'flight' && (f.from || f.to) && !(/^[A-Z]{3}$/.test(f.from) && /^[A-Z]{3}$/.test(f.to))) return Alert.alert('Enter both airports', 'Three-letter codes, like SFO and CPT.');
     setSaving(true);
     const b = found?.[pick], geo = place ? { lat: place.lat, lng: place.lng } : f.address.trim() ? await geocode(f.address.trim()) : {};
     let rid = '';
@@ -111,8 +119,8 @@ export default function AddReservation() {
       </View>
     : <View style={[st.importCard, { backgroundColor: c.paper }]}>
         <Pressable onPress={importFile} style={st.importRow}><Icon name="sparkles" size={19} color={c.coral} /><View style={{ flex: 1 }}><Text style={[type.s, { color: c.ink }]}>Fill in from a confirmation</Text><Text style={[type.foot, { color: c.ink2 }]}>A PDF, a saved email or a screenshot</Text></View></Pressable>
-        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginLeft: 46 }} />
-        <Pressable onPress={loadFlightView} style={st.importRow}><Icon name="airplane" size={19} color={c.blue} /><View style={{ flex: 1 }}><Text style={[type.s, { color: c.ink }]}>Import from FlightView</Text><Text style={[type.foot, { color: c.ink2 }]}>Your flights in FlightView during this trip</Text></View></Pressable>
+        {f.kind === 'flight' ? <><View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginLeft: 46 }} />
+        <Pressable onPress={loadFlightView} style={st.importRow}><Icon name="airplane" size={19} color={c.blue} /><View style={{ flex: 1 }}><Text style={[type.s, { color: c.ink }]}>Import from FlightView</Text><Text style={[type.foot, { color: c.ink2 }]}>Your flights in FlightView during this trip</Text></View></Pressable></> : null}
       </View>;
 
   return (
@@ -123,26 +131,26 @@ export default function AddReservation() {
         {!fv ? <>
           <Group>
             <ChoiceRow label="Type" value={f.kind} onChange={v => set({ kind: v })} options={Object.entries(core.RES_KINDS).map(([k, v]: any) => ({ value: k, label: v[2] }))} />
-            <TextRow label="Name" value={f.title} onChangeText={v => set({ title: v })} placeholder={f.kind === 'flight' ? 'Flight number, like UA 990' : 'Hotel, flight, restaurant'} />
-            {f.kind === 'flight' ? <TextRow label="From" value={f.from} onChangeText={v => set({ from: v.toUpperCase().slice(0, 3) })} placeholder="Airport code, like SFO" autoCapitalize="characters" autoCorrect={false} /> : null}
-            {f.kind === 'flight' ? <TextRow label="To" value={f.to} onChangeText={v => set({ to: v.toUpperCase().slice(0, 3) })} placeholder="Airport code, like CPT" autoCapitalize="characters" autoCorrect={false} /> : null}
+            <TextRow label={L.title} value={f.title} onChangeText={v => set({ title: v })} placeholder={L.ph} />
+            {f.kind === 'flight' ? <TextRow label="From" value={f.from} onChangeText={v => set({ from: v.toUpperCase().slice(0, 3) })} placeholder="SFO" autoCapitalize="characters" autoCorrect={false} /> : null}
+            {f.kind === 'flight' ? <TextRow label="To" value={f.to} onChangeText={v => set({ to: v.toUpperCase().slice(0, 3) })} placeholder="CPT" autoCapitalize="characters" autoCorrect={false} /> : null}
             <TextRow label="Confirmation" value={f.conf} onChangeText={v => set({ conf: v })} autoCapitalize="characters" autoCorrect={false} last />
           </Group>
           <Group>
-            <DateRow label="Date" value={f.date} onChange={v => set({ date: v })} />
-            <TimeRow label="Time" value={f.time} onChange={v => set({ time: v })} />
-            <DateRow label="Until" value={f.until} onChange={v => set({ until: v })} optional min={f.date} />
-            {f.until ? <TimeRow label="Until time" value={f.untilTime} onChange={v => set({ untilTime: v })} last /> : null}
+            <DateRow label={L.date} value={f.date} onChange={v => set({ date: v })} />
+            <TimeRow label={L.time} value={f.time} onChange={v => set({ time: v })} />
+            <DateRow label={L.until} value={f.until} onChange={v => set({ until: v })} optional min={f.date} />
+            {f.until ? <TimeRow label={L.untilTime} value={f.untilTime} onChange={v => set({ untilTime: v })} last /> : null}
           </Group>
           <Group>
-            <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line }}>
+            {f.kind !== 'flight' ? <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line }}>
               <Text style={[type.foot, { color: c.ink2, fontWeight: '600' }]}>Address</Text>
               <TextInput value={f.address} onChangeText={v => { set({ address: v }); setPlace(null); }} onFocus={() => setAddrFocus(true)} onBlur={() => setTimeout(() => setAddrFocus(false), 200)}
                 placeholder="Search for the place" placeholderTextColor={c.ink3} style={{ fontSize: 16, color: c.ink }} />
               {hits.map((h, i) => <Pressable key={i} onPress={() => { tap(); setPlace(h); set({ address: h.name + (h.addr ? ', ' + h.addr : '') }); setHits([]); }} style={st.hit}>
                 <Icon name="mappin.circle.fill" size={18} color={c.coral} /><View style={{ flex: 1 }}><Text style={{ color: c.ink, fontWeight: '600' }} numberOfLines={1}>{h.name}</Text><Text style={[type.foot, { color: c.ink2 }]} numberOfLines={1}>{h.addr}</Text></View></Pressable>)}
-            </View>
-            <TextRow label="Phone" value={f.phone} onChangeText={v => set({ phone: v })} keyboardType="phone-pad" />
+            </View> : null}
+            {f.kind !== 'flight' ? <TextRow label="Phone" value={f.phone} onChangeText={v => set({ phone: v })} keyboardType="phone-pad" /> : null}
             <TextRow label="Notes" value={f.details} onChangeText={v => set({ details: v })} multiline last />
           </Group>
           <Group>

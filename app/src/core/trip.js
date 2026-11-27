@@ -314,7 +314,7 @@ export function createReservation(T, E, me, people, d) {
   const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
   const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
     cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
-    ...(d.kind === 'flight' && d.from && d.to ? { from: String(d.from).trim().toUpperCase(), to: String(d.to).trim().toUpperCase() } : {}) };
+    ...(d.kind === 'flight' && d.from && d.to ? { from: String(d.from).trim().toUpperCase(), to: String(d.to).trim().toUpperCase(), title: withRoute(d.title, String(d.from).trim().toUpperCase(), String(d.to).trim().toUpperCase()) } : {}) };
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, by: me, at: t });
   if (d.toDay) {
@@ -327,6 +327,8 @@ export function createReservation(T, E, me, people, d) {
   logAct(E, me, 'added the reservation', r.title);
   return id;
 }
+/** A flight's name with its route, "UA 990 SFO → CPT", unless it already names both airports (as web/app.js withRoute). */
+export const withRoute = (title, from, to) => (new RegExp(`\\b${from}\\b[^A-Z]*\\b${to}\\b`).test(title) ? title : `${title} ${from} → ${to}`.trim());
 /** A booking the assistant read from a confirmation, as createReservation's input. */
 export const fromFound = (T, E, b, geo = {}) => ({ kind: RES_KINDS[b.kind] ? b.kind : 'other', title: b.title || 'Booking', conf: b.conf, date: b.date, time: b.time, until: b.endDate, untilTime: b.endTime,
   address: b.address, phone: b.phone, details: b.details, provider: b.provider, cancel: b.cancel, amt: b.amount, cur: b.currency === 'USD' ? 'USD' : localCur(T, E) === b.currency ? b.currency : '',

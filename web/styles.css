@@ -644,3 +644,6 @@ body.embed .fabs { bottom: calc(70px + var(--safe-b)); }
 .msg.it { background: var(--paper); box-shadow: var(--card-shadow); }
 .prompts .chip { background: var(--paper); box-shadow: var(--card-shadow); }
 .composer textarea { background: var(--paper); box-shadow: var(--card-shadow); }
+
+/* The booking form: FlightView import is for flights only. */
+#resForm:not([data-kind="flight"]) [data-fvimport] { display: none; }

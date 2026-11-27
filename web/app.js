@@ -868,6 +868,15 @@ function resSheet(id) {
     const d = e.target.closest('[data-delres]'); if (d && confirm('Delete this booking for everyone?')) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct('deleted the booking', r.title); api.close(); refreshAll(); }
   }) });
 }
+/* What the booking form asks, by kind (as the iPhone app's add-res.tsx). */
+const RES_TITLE = { flight: 'Add flight', lodging: 'Add stay' };
+const RES_FIELDS = {
+  flight: { title: 'Flight number', ph: 'UA 990', date: 'Departs', time: 'Departure time', until: 'Arrives (optional)', untilTime: 'Arrival time' },
+  lodging: { title: 'Name', ph: 'Hotel, lodge or rental', date: 'Check-in', time: 'Check-in time', until: 'Check-out', untilTime: 'Check-out time' },
+  other: { title: 'Name', ph: 'Restaurant, tour, show or activity', date: 'Date', time: 'Time', until: 'Until (optional)', untilTime: 'Until time' },
+};
+/* A flight's name with its route, "UA 990 SFO → CPT", unless it already names both airports. */
+const withRoute = (title, from, to) => (new RegExp(`\\b${from}\\b[^A-Z]*\\b${to}\\b`).test(title) ? title : `${title} ${from} → ${to}`.trim());
 const RES_CAT = { flight: 'Flights', lodging: 'Lodging', car: 'Transport', transfer: 'Transport', food: 'Food' };
 const inTrip = d => d && d >= TRIP.start && d <= TRIP.end;
 /* Save a reservation and, when asked, its itinerary stops (check-in and check-out for lodging, each leg for flights)
@@ -877,7 +886,8 @@ function createReservation(d) {
   const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
   const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
   const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
-    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}) };
+    cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
+    ...(d.kind === 'flight' && d.from && d.to ? { from: d.from, to: d.to, title: withRoute(d.title, d.from, d.to) } : {}) };
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: t });
   if (d.toDay) {
@@ -915,15 +925,17 @@ async function importConfirmation(file) {
 }
 function addResSheet(kind = 'flight', imported = null) {
   let found = imported?.found || null, file = imported?.file || null, pick = 0;
-  openSheet({ title: 'Add reservation', left: 'Cancel', right: 'Add', body: `<form id="resForm">
+  openSheet({ title: RES_TITLE[kind] || 'Add reservation', left: 'Cancel', right: 'Add', body: `<form id="resForm">
     <div class="import-box edit-only" id="importBox"></div>
     <label class="form-row"><span>Type</span><select class="field" name="kind">${Object.entries(RES_KINDS).map(([k, v]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${v[2]}</option>`).join('')}</select></label>
-    <label class="form-row"><span>Name</span><input class="field" name="title" placeholder="Hotel, flight number, restaurant…" required></label>
+    <label class="form-row"><span data-l="title">Name</span><input class="field" name="title" required></label>
+    <div class="form-grid" data-only="flight"><label class="form-row"><span>From</span><input class="field" name="from" placeholder="SFO" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
+      <label class="form-row"><span>To</span><input class="field" name="to" placeholder="CPT" maxlength="3" autocapitalize="characters" autocomplete="off"></label></div>
     <label class="form-row"><span>Confirmation number</span><input class="field" name="conf" autocapitalize="characters"></label>
-    <div class="form-grid"><label class="form-row"><span>Date</span><input class="field" type="date" name="date" value="${TRIP.start}"></label><label class="form-row"><span>Time</span><input class="field" type="time" name="time"></label></div>
-    <div class="form-grid"><label class="form-row"><span>Until (optional)</span><input class="field" type="date" name="until"></label><label class="form-row"><span>Until time</span><input class="field" type="time" name="untilTime"></label></div>
-    <label class="form-row"><span>Address</span><span class="search">${ic('search')}<input class="field" name="address" placeholder="Search for the place" autocomplete="off"></span></label>
-    <label class="form-row"><span>Phone</span><input class="field" type="tel" name="phone"></label>
+    <div class="form-grid"><label class="form-row"><span data-l="date">Date</span><input class="field" type="date" name="date" value="${TRIP.start}"></label><label class="form-row"><span data-l="time">Time</span><input class="field" type="time" name="time"></label></div>
+    <div class="form-grid"><label class="form-row"><span data-l="until">Until (optional)</span><input class="field" type="date" name="until"></label><label class="form-row"><span data-l="untilTime">Until time</span><input class="field" type="time" name="untilTime"></label></div>
+    <label class="form-row" data-not="flight"><span>Address</span><span class="search">${ic('search')}<input class="field" name="address" placeholder="Search for the place" autocomplete="off"></span></label>
+    <label class="form-row" data-not="flight"><span>Phone</span><input class="field" type="tel" name="phone"></label>
     <label class="form-row"><span>Notes</span><textarea class="field" name="details"></textarea></label>
     <div class="form-grid"><label class="form-row"><span>Cost</span><input class="field" name="amt" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label class="form-row"><span>Currency</span><select class="field" name="cur"><option>${LOCAL}</option>${LOCAL !== 'USD' ? '<option>USD</option>' : ''}</select></label></div>
@@ -932,6 +944,17 @@ function addResSheet(kind = 'flight', imported = null) {
     onRight: api => api.el.querySelector('form').requestSubmit(),
     mount: api => {
       const f = api.el.querySelector('form'), box = api.el.querySelector('#importBox'); let place = null;
+      // Labels and fields for the kind chosen (flights: number, airports, departs/arrives; stays: check-in/out).
+      const shape = () => {
+        const k = f.kind.value, L = RES_FIELDS[k] || RES_FIELDS.other; f.dataset.kind = k;
+        f.querySelectorAll('[data-l]').forEach(el => { el.textContent = L[el.dataset.l]; });
+        f.title.placeholder = L.ph;
+        f.querySelectorAll('[data-only]').forEach(el => { el.hidden = el.dataset.only !== k; });
+        f.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not === k; });
+        const t = api.el.closest('.sheet')?.querySelector('.t-head'); if (t) t.textContent = RES_TITLE[k] || 'Add reservation';
+      };
+      f.kind.addEventListener('change', shape); shape();
+      ['from', 'to'].forEach(n => f[n].addEventListener('input', () => { f[n].value = f[n].value.toUpperCase().replace(/[^A-Z]/g, ''); }));
       attachSearch(f.address, v => { place = v; f.address.value = v.name + (v.addr ? ', ' + v.addr : ''); });
       const drawBox = (busy = '') => {
         box.innerHTML = busy ? `<div class="import-row">${ic('sparkle')}<span>${esc(busy)}</span></div>`
@@ -951,7 +974,7 @@ function addResSheet(kind = 'flight', imported = null) {
             <span><b>${esc(fvLabel(x))}</b><small>${esc([fmtShort(x.date), x.time, x.airline, x.seat && 'Seat ' + x.seat].filter(Boolean).join(' · '))}${had.has(x.id) ? ' · already added' : ''}</small></span></label>`).join('')}</div>
           <button type="button" class="btn sm black" data-fvadd>${ic('plus', 'sm')}Add selected flights</button>`;
       const fill = b => {
-        f.kind.value = RES_KINDS[b.kind] ? b.kind : 'other'; f.title.value = b.title || ''; f.conf.value = b.conf || '';
+        f.kind.value = RES_KINDS[b.kind] ? b.kind : 'other'; f.title.value = b.title || ''; f.conf.value = b.conf || ''; shape();
         f.date.value = b.date || ''; f.time.value = b.time || ''; f.until.value = b.endDate || ''; f.untilTime.value = b.endTime || '';
         f.address.value = b.address || ''; place = null; f.phone.value = b.phone || '';
         f.details.value = [b.details, b.provider && `Booked with ${b.provider}`, b.cancel && `Cancellation: ${b.cancel}`].filter(Boolean).join('\n');
@@ -998,7 +1021,8 @@ function addResSheet(kind = 'flight', imported = null) {
       });
       f.onsubmit = async e => {
         e.preventDefault(); const F = new FormData(f), b = found?.[pick];
-        const id = createReservation({ kind: F.get('kind'), title: F.get('title').trim(), conf: F.get('conf').trim(), date: F.get('date'), time: F.get('time'), until: F.get('until'), untilTime: F.get('untilTime'),
+        if (F.get('kind') === 'flight' && (F.get('from') || F.get('to')) && !(/^[A-Z]{3}$/.test(F.get('from')) && /^[A-Z]{3}$/.test(F.get('to')))) return toast('Enter both airports as three-letter codes, like SFO and CPT');
+        const id = createReservation({ kind: F.get('kind'), title: F.get('title').trim(), from: F.get('from'), to: F.get('to'), conf: F.get('conf').trim(), date: F.get('date'), time: F.get('time'), until: F.get('until'), untilTime: F.get('untilTime'),
           address: F.get('address').trim(), lat: place?.lat ?? null, lng: place?.lng ?? null, phone: F.get('phone').trim(), details: F.get('details').trim(),
           amt: F.get('amt'), cur: F.get('cur'), paid: !!F.get('paid'), toDay: !!F.get('toDay'), segments: b && b.kind === F.get('kind') ? b.segments : null,
           ...(place || !b ? {} : await geocode({ address: F.get('address').trim() })) });
@@ -1215,15 +1239,37 @@ async function tripMenu() {
   ({ people: () => show('people'), cover: coverSheet, ics: exportICS, kml: exportKML, ideas: toggleIdeas, edit: editTripSheet, print: printIt })[a]?.();
 }
 async function exportMenu() { const a = await actionSheet('Export', [{ label: 'Add to calendar', icon: 'calendar', value: 'ics' }, { label: 'Export places for Google Maps', icon: 'map', value: 'kml' }, { label: 'Print itinerary', icon: 'print', value: 'print' }]); ({ ics: exportICS, kml: exportKML, print: printIt })[a]?.(); }
+/* The + menu: what can be added to a trip, the same as the iPhone app's (app/src/lib/nav.ts addMenu). From the
+   Itinerary a place goes to the day in view by default; elsewhere to Places to visit. */
 async function addMenu() {
-  const a = await actionSheet('Add to trip', [{ label: 'Place', icon: 'pin', value: 'place', sub: 'To a day, or to Places to visit' }, { label: 'Reservation', icon: 'ticket', value: 'res', sub: 'Flight, lodging, rental car, restaurant' }, { label: 'Import a confirmation', icon: 'sparkle', value: 'import', sub: 'From a PDF, saved email or screenshot' }, { label: 'Expense', icon: 'wallet', value: 'exp' }, { label: 'Note', icon: 'note', value: 'note' }, { label: 'File', icon: 'clip', value: 'file' }, { label: 'To-do', icon: 'checklist', value: 'todo' }]);
-  if (a === 'place') { show('itinerary'); setTimeout(() => { const i = $(`[data-add="${chipDay}"]`); i?.scrollIntoView({ block: 'center' }); i?.focus(); }, 80); }
-  if (a === 'res') addResSheet();
-  if (a === 'import') importConfirmation();
+  const onDay = view === 'itinerary';
+  const a = await actionSheet('Add to trip', [
+    { label: 'Place', icon: 'pin', value: 'place', sub: onDay ? 'To this day, or to Places to visit' : 'To Places to visit, or to a day' },
+    { label: 'Reservation', icon: 'ticket', value: 'res', sub: 'A restaurant, tour, show or activity' },
+    { label: 'Stay', icon: 'bed', value: 'stay', sub: 'A hotel, lodge or rental' },
+    { label: 'Flight', icon: 'plane', value: 'flight', sub: 'By hand, from a confirmation, or from FlightView' },
+    { label: 'Expense', icon: 'wallet', value: 'exp', sub: 'What it cost and who paid' },
+    { label: 'File', icon: 'clip', value: 'file', sub: 'A boarding pass, voucher or screenshot' },
+    { label: 'To-do', icon: 'checklist', value: 'todo', sub: 'Something to sort out before you go' }]);
+  if (a === 'place') addPlaceSheet(onDay ? chipDay : -1);
+  if (a === 'res') addResSheet('activity');
+  if (a === 'stay') addResSheet('lodging');
+  if (a === 'flight') addResSheet('flight');
   if (a === 'exp') expenseSheet();
-  if (a === 'note') noteSheet(chipDay);
   if (a === 'file') pickFile('');
   if (a === 'todo') addTodoSheet();
+}
+/* Add a place: to Places to visit or to a day (as the iPhone app's Add a place). */
+function addPlaceSheet(day = -1) {
+  openSheet({ title: 'Add a place', left: 'Cancel', body: `<label class="form-row"><span>Add to</span><select class="field" id="placeDest">
+      <option value="-1">Places to visit</option>${TRIP.days.map((d, j) => `<option value="${j}" ${j === day ? 'selected' : ''}>${esc(dayLong(d.date))}</option>`).join('')}</select></label>
+    <label class="form-row"><span>Place</span><span class="search">${ic('search')}<input class="field" id="placeQ" placeholder="Search for a place, an address or an activity" autocomplete="off" autofocus></span></label>
+    <p class="t-foot muted" style="margin:0 4px">Places already on the trip come first, then map results. You can also add the words as typed, without a pin.</p>`,
+    mount: api => {
+      const sel = api.el.querySelector('#placeDest'), q = api.el.querySelector('#placeQ');
+      attachSearch(q, v => { const di = +sel.value; api.close(); if (di < 0) savePlace(v); else addStop(di, v); });
+      setTimeout(() => q.focus(), 60);
+    } });
 }
 function addTodoSheet() {
   openSheet({ title: 'Add a to-do', left: 'Cancel', right: 'Add', body: `<input class="field" id="todoText" placeholder="Book the wine tram" autofocus>`,
