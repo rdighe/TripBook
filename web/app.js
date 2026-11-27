@@ -10,7 +10,7 @@ const CAN_EDIT = ROLE !== 'viewer';
    The answer is remembered on this device; declining just cancels the request. */
 async function aiConsent() {
   try { if (localStorage.getItem('tb:ai-consent') === '1') return true; } catch {}
-  const ok = confirm('Share trip details with Google Gemini?\n\nThe assistant sends your question, a summary of this trip (days, places, bookings, notes) and any confirmation you upload to Google’s Gemini service to answer you. It is not used for ads, and Google does not use it to train its models. Nothing is sent unless you agree. You can read more in the privacy policy.');
+  const ok = await confirmSheet('Share trip details with Google Gemini?', 'The assistant sends your question, a summary of this trip (days, places, bookings, notes) and any confirmation you upload to Google’s Gemini service to answer you. It is not used for ads, and Google does not use it to train its models. Nothing is sent unless you agree. You can read more in the privacy policy.', 'Share and continue');
   if (ok) { try { localStorage.setItem('tb:ai-consent', '1'); } catch {} }
   return ok;
 }
@@ -864,8 +864,8 @@ function resSheet(id) {
       ${CAN_EDIT ? `<button class="menu-item edit-only" data-attach="${r.id}" style="color:var(--blue)">${ic('clip')}Attach a file</button>` : docs.length || files.length ? '' : '<p class="muted">None yet.</p>'}</div>` : ''}
     ${!PRIVATE && r.emails?.length ? `<h3 class="h-s" style="margin:6px 2px 2px">Emails</h3><p class="t-foot muted" style="margin:0 2px 8px">Open in ${esc(TRIP.emailOwner || 'the booker')}’s Gmail</p><div class="menu-list">${r.emails.map(m => `<button class="menu-item" data-href="${esc(m.url)}">${ic('mail')}<span>${esc(m.label)}<small>${esc(m.date)}</small></span></button>`).join('')}</div>` : ''}
     ${r.user && CAN_EDIT ? `<button class="btn danger wide edit-only" data-delres="${r.id}" style="margin-top:16px">Delete booking</button><p class="t-foot muted" style="margin:10px 2px 0">Added by ${esc(r.by || '')} · ${ago(r.at)}</p>` : ''}`;
-  openSheet({ title: RES_KINDS[r.kind]?.[2] || 'Booking', body, mount: api => api.el.addEventListener('click', e => {
-    const d = e.target.closest('[data-delres]'); if (d && confirm('Delete this booking for everyone?')) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct('deleted the booking', r.title); api.close(); refreshAll(); }
+  openSheet({ title: RES_KINDS[r.kind]?.[2] || 'Booking', body, mount: api => api.el.addEventListener('click', async e => {
+    const d = e.target.closest('[data-delres]'); if (d && await confirmSheet('Delete this booking?', 'It is deleted for everyone on the trip.', 'Delete booking', { danger: true })) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct('deleted the booking', r.title); api.close(); refreshAll(); }
   }) });
 }
 /* What the booking form asks, by kind (as the iPhone app's add-res.tsx). */
@@ -1342,7 +1342,7 @@ document.addEventListener('click', async e => {
   const href = t.closest('[data-href]'); if (href) { e.preventDefault(); return openExternal(href.dataset.href); }
   const cp = t.closest('[data-copy]'); if (cp) return copy(cp.dataset.copy);
   const doc = t.closest('[data-doc]'); if (doc) return openDoc(doc.dataset.doc);
-  const df = t.closest('[data-delfile]'); if (df) { e.stopPropagation(); const f = FILES.find(x => x.id === df.dataset.delfile); if (f && confirm(`Delete ${f.name} for everyone?`)) { try { await apiFetch(`/api/trips/${TRIP_ID}/files/${f.id}`, { method: 'DELETE' }); logAct('deleted the file', f.name); $$('.sheet-bg').forEach(s => s.remove()); await loadFiles(); refreshAll(); } catch (err) { toast(err.message); } } return; }
+  const df = t.closest('[data-delfile]'); if (df) { e.stopPropagation(); const f = FILES.find(x => x.id === df.dataset.delfile); if (f && await confirmSheet(`Delete ${f.name}?`, 'It is deleted for everyone on the trip.', 'Delete file', { danger: true })) { try { await apiFetch(`/api/trips/${TRIP_ID}/files/${f.id}`, { method: 'DELETE' }); logAct('deleted the file', f.name); $$('.sheet-bg').forEach(s => s.remove()); await loadFiles(); refreshAll(); } catch (err) { toast(err.message); } } return; }
   const fl = t.closest('[data-file]'); if (fl) return openFileId(fl.dataset.file);
   const at = t.closest('[data-attach]'); if (at) return pickFile(at.dataset.attach);
   const pp = t.closest('[data-photopick]'); if (pp) { e.stopPropagation(); return pickPhoto(pp); }
@@ -1350,7 +1350,7 @@ document.addEventListener('click', async e => {
   const stk = t.closest('.wgroup'), col = t.closest('[data-collapse]');
   if (stk && (col || !stk.classList.contains('open'))) { const k = stk.dataset.stack, open = !col; open ? openStacks.add(k) : openStacks.delete(k); stk.classList.toggle('open', open); stk.querySelector('.wstack').setAttribute('aria-expanded', open); return; }
   const res = t.closest('[data-res]'); if (res) { $$('.sheet-bg').forEach(s => s.remove()); return resSheet(res.dataset.res); }
-  const dx = t.closest('[data-delexp]'); if (dx) { if (!confirm('Delete this expense for everyone?')) return; const x = E.expenses.find(y => y.id === dx.dataset.delexp); E.expenses = E.expenses.filter(y => y.id !== dx.dataset.delexp); E.deleted.push(dx.dataset.delexp); logAct('deleted the expense', x?.item || ''); $$('.sheet-bg').forEach(s => s.remove()); return refreshAll(); }
+  const dx = t.closest('[data-delexp]'); if (dx) { if (!(await confirmSheet('Delete this expense?', 'It is deleted for everyone on the trip.', 'Delete expense', { danger: true }))) return; const x = E.expenses.find(y => y.id === dx.dataset.delexp); E.expenses = E.expenses.filter(y => y.id !== dx.dataset.delexp); E.deleted.push(dx.dataset.delexp); logAct('deleted the expense', x?.item || ''); $$('.sheet-bg').forEach(s => s.remove()); return refreshAll(); }
   const fab = t.closest('[data-fab]'); if (fab) return ({ ai: () => show('explore'), map: () => openMap(view === 'itinerary' ? chipDay : -1), add: addMenu })[fab.dataset.fab]();
   if (t.closest('#mapview')) return;
   if (!main.contains(t)) return;
@@ -1371,9 +1371,9 @@ document.addEventListener('click', async e => {
   const addr = t.closest('[data-addres]'); if (addr) return addResSheet(addr.dataset.addres || 'flight');
   if (t.closest('[data-addexp]')) return expenseSheet();
   const ex = t.closest('[data-exp]'); if (ex) return expenseSheet(ex.dataset.exp);
-  if (t.closest('[data-setbudget]')) { const v = prompt('Trip budget in US dollars (leave empty to remove)', E.meta.budget || ''); if (v === null) return; E.meta = { ...E.meta, budget: +v || 0, at: now() }; logAct('set the budget', v ? fUSD(+v) : 'none'); return refreshAll(); }
-  if (t.closest('[data-rate]') && CAN_EDIT) { const v = parseFloat(prompt(`${LOCAL} per US dollar`, rate)); if (v > 0) { rate = v; E.meta = { ...E.meta, rate: v, at: now() }; saveE(); refreshAll(); } return; }
-  if (t.closest('[data-local]')) { const c = (prompt('Local currency code, e.g. EUR, GBP, JPY') || '').trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(c)) return; const r = parseFloat(prompt(`${c} per US dollar`)); if (!(r > 0)) return; E.meta = { ...E.meta, local: c, rate: r, at: now() }; logAct('set the local currency to', c); saveE(); return setTimeout(() => location.reload(), 300); }
+  if (t.closest('[data-setbudget]')) { const v = await askSheet(E.meta.budget ? 'Edit budget' : 'Set budget', { text: 'The trip budget in US dollars. Leave it empty to remove it.', value: E.meta.budget || '', placeholder: 'e.g. 5000', inputmode: 'decimal', ok: 'Save' }); if (v === null) return; E.meta = { ...E.meta, budget: +v || 0, at: now() }; logAct('set the budget', v ? fUSD(+v) : 'none'); return refreshAll(); }
+  if (t.closest('[data-rate]') && CAN_EDIT) { const v = parseFloat(await askSheet('Exchange rate', { text: `${LOCAL} per US dollar.`, value: rate, inputmode: 'decimal', ok: 'Save' })); if (v > 0) { rate = v; E.meta = { ...E.meta, rate: v, at: now() }; saveE(); refreshAll(); } return; }
+  if (t.closest('[data-local]')) { const c = ((await askSheet('Local currency', { text: 'Its three-letter code, like EUR, GBP or JPY.', placeholder: 'EUR', ok: 'Next' })) || '').trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(c)) return; const r = parseFloat(await askSheet('Exchange rate', { text: `${c} per US dollar.`, inputmode: 'decimal', ok: 'Save' })); if (!(r > 0)) return; E.meta = { ...E.meta, local: c, rate: r, at: now() }; logAct('set the local currency to', c); saveE(); return setTimeout(() => location.reload(), 300); }
   const dt = t.closest('[data-deltodo]'); if (dt) { e.preventDefault(); const x = E.todoExtra.find(y => y.id === dt.dataset.deltodo); E.todoExtra = E.todoExtra.filter(y => y.id !== dt.dataset.deltodo); E.deleted.push(dt.dataset.deltodo); logAct('removed', x?.t || ''); return refreshAll(); }
   const inv = t.closest('[data-invite]'); if (inv) { try { const r = await apiFetch(`/api/trips/${TRIP_ID}/invites`, { method: 'POST', body: JSON.stringify({ role: inv.dataset.invite }) }); shareLink(TRIP.title, `Join "${TRIP.title}" on TripBook`, NATIVE ? r.url : location.origin + BASE + 'join/' + r.code); } catch (err) { toast(err.message); } return; }
   const mem = t.closest('[data-member]'); if (mem) {
@@ -1388,8 +1388,8 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-mapsrc]')) return mapSheet().then(() => view === 'menu' && render());
   if (t.closest('[data-export]')) return saveFile(`tripbook-${ME.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify({ v: 2, by: ME, edits: E }));
   if (t.closest('[data-signout]')) return signOut();
-  if (t.closest('[data-leave]') && confirm('Leave this trip? You can rejoin with an invite link.')) { try { await apiFetch(`/api/trips/${TRIP_ID}/leave`, { method: 'POST' }); go(); } catch (err) { toast(err.message); } return; }
-  if (t.closest('[data-deltrip]') && confirm(`Delete "${TRIP.title}" for everyone? This can't be undone.`)) { try { await apiFetch('/api/trips/' + TRIP_ID, { method: 'DELETE' }); go(); } catch (err) { toast(err.message); } return; }
+  if (t.closest('[data-leave]') && await confirmSheet('Leave this trip?', 'You can rejoin with an invite link.', 'Leave trip', { danger: true })) { try { await apiFetch(`/api/trips/${TRIP_ID}/leave`, { method: 'POST' }); go(); } catch (err) { toast(err.message); } return; }
+  if (t.closest('[data-deltrip]') && await confirmSheet(`Delete "${TRIP.title}"?`, "It is deleted for everyone on the trip. This can't be undone.", 'Delete trip', { danger: true })) { try { await apiFetch('/api/trips/' + TRIP_ID, { method: 'DELETE' }); go(); } catch (err) { toast(err.message); } return; }
   const ak = t.closest('[data-ask]'); if (ak) return ask(ak.dataset.ask);
   const sp = t.closest('[data-saveplace]'); if (sp) return saveSuggested(JSON.parse(sp.dataset.saveplace));
   if (t.closest('[data-clearchat]')) { chat = []; store.set('chat', chat); return render(); }
