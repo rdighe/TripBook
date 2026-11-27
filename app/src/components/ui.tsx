@@ -1,5 +1,6 @@
 // TripBook's building blocks: SF Symbols, avatars, photos, cards, collapsible sections, pills and buttons.
 import { SymbolView, type SFSymbol } from 'expo-symbols';
+import { authHeader, SERVER } from '../lib/api';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useState, type ReactNode } from 'react';
@@ -31,7 +32,8 @@ export function Avatars({ people, size = 28, max = 4, ring }: { people: any[]; s
 export function Photo({ src, style, radius = 12 }: { src?: string | null; style?: StyleProp<any>; radius?: number }) {
   const c = useColors();
   if (!src) return null;
-  return <Image source={{ uri: src }} style={[{ borderRadius: radius, backgroundColor: c.pill }, style]} contentFit="cover" transition={180} cachePolicy="disk" />;
+  // Photos people added are trip files on the TripBook server, which needs the session.
+  return <Image source={src.startsWith(SERVER + '/api/') ? { uri: src, headers: { Authorization: authHeader() }, cacheKey: src.replace(SERVER, '') } : { uri: src }} style={[{ borderRadius: radius, backgroundColor: c.pill }, style]} contentFit="cover" transition={180} cachePolicy="disk" />;
 }
 
 export function Card({ children, style, onPress, onLongPress }: { children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void; onLongPress?: () => void }) {

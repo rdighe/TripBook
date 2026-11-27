@@ -647,3 +647,12 @@ body.embed .fabs { bottom: calc(70px + var(--safe-b)); }
 
 /* The booking form: FlightView import is for flights only. */
 #resForm:not([data-kind="flight"]) [data-fvimport] { display: none; }
+
+/* Reorder mode in the itinerary: compact rows with a handle, dragged with mouse or touch. */
+.ro-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.ro-row { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 12px; border-radius: 14px; background: var(--paper); box-shadow: var(--card-shadow); touch-action: none; user-select: none; cursor: grab; transition: transform .16s ease; }
+.ro-row.dragging { transition: none; z-index: 2; cursor: grabbing; box-shadow: 0 8px 24px rgba(17, 24, 39, .22); position: relative; }
+.ro-n { width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--pill); color: var(--ink-2); font-size: 12px; font-weight: 800; }
+.ro-t { flex: 1; min-width: 0; display: grid; } .ro-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ro-t small { color: var(--ink-2); font-size: 12.5px; }
+.ro-h { color: var(--ink-3); padding: 6px; }
+@media (prefers-reduced-motion: reduce) { .ro-row { transition: none; } }

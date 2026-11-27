@@ -78,13 +78,30 @@ function routeSketch(points, color, w = 300, h = 132, pad = 18) {
    holds the one to show, after the trip's choices (a removed photo, or another candidate: E.photoPicks, set by app.js). */
 const CANDS = LSJ.get('tb:photos4', {}), PHOTOS = {};
 let PHOTO_PICKS = {};
-const choosePhoto = k => { const l = CANDS[k]; if (!l) return undefined; const pk = PHOTO_PICKS[k]; return pk?.hide || !l.length ? null : l[(pk?.n || 0) % l.length]; };
-function setPhotoPicks(p) { PHOTO_PICKS = p || {}; for (const k in CANDS) PHOTOS[k] = choosePhoto(k); }
+/* A photo a tripmate added themselves is one of the trip's files ({file: '/api/trips/<id>/files/<fid>'} in the pick); it
+   needs the session to fetch, so it is shown from a blob: URL (PICK_SRC) once loaded. */
+const PICK_SRC = {}, PICK_LOAD = {};
+function pickFileSrc(path) {
+  if (PICK_SRC[path]) return Promise.resolve(PICK_SRC[path]);
+  return (PICK_LOAD[path] ||= fetch(API + path, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.blob(); })
+    .then(b => (PICK_SRC[path] = URL.createObjectURL(b))).catch(() => { delete PICK_LOAD[path]; return null; }));
+}
+const choosePhoto = k => {
+  const pk = PHOTO_PICKS[k];
+  if (pk?.file && !pk.hide) return PICK_SRC[pk.file] ? { src: PICK_SRC[pk.file], file: pk.file, credit: pk.byName ? `added by ${pk.byName}` : '' } : undefined;
+  const l = CANDS[k]; if (!l) return undefined; return pk?.hide || !l.length ? null : l[(pk?.n || 0) % l.length];
+};
+function setPhotoPicks(p) {
+  PHOTO_PICKS = p || {};
+  for (const k of new Set([...Object.keys(CANDS), ...Object.keys(PHOTO_PICKS)])) { const v = choosePhoto(k); if (v === undefined) delete PHOTOS[k]; else PHOTOS[k] = v; }
+}
 setPhotoPicks({});
 const photoQ = []; let photoBusy = 0;
 const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
 function wikiPhoto(name, near, size = 400) {
-  const k = photoKey(name, near); if (k in CANDS) return Promise.resolve(PHOTOS[k]);
+  const k = photoKey(name, near), pk = PHOTO_PICKS[k];
+  if (pk?.file && !pk.hide) return pickFileSrc(pk.file).then(() => { const v = choosePhoto(k); if (v) PHOTOS[k] = v; return v || null; });
+  if (k in CANDS) return Promise.resolve(PHOTOS[k]);
   return new Promise(res => { photoQ.push({ k, name, near, size, res }); pumpPhotos(); });
 }
 function pumpPhotos() {

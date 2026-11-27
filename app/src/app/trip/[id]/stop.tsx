@@ -36,7 +36,7 @@ export default function Stop() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.ground }}>
       <SheetBar title={core.fmtShort(d.date)} right={ro ? undefined : 'Save'} onRight={save} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
-        <PhotoPicker name={subj?.name || null} near={subj?.near || null} canEdit={canEdit} onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, subj!.name, pick))} />
+        <PhotoPicker tripId={id} me={me} name={subj?.name || null} near={subj?.near || null} canEdit={canEdit && !sug} onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, subj!.name, pick))} />
         <Text style={[type.l, { color: c.ink, marginHorizontal: 4 }]} selectable>{lodge ? core.lodgeName(s) : s.title}</Text>
         {ph?.desc ? <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{core.cap(ph.desc)} · <Text style={{ color: c.blue }} onPress={() => Linking.openURL(ph.page || core.wikiPage(ph.title))}>{ph.from === 'wikipedia' || !ph.from ? 'Wikipedia' : 'Source'}</Text></Text>
           : p?.name && p.name !== s.title ? <Text style={[type.sub, { color: c.ink2, margin: 4, marginBottom: 12 }]}>{p.name}</Text> : <View style={{ height: 12 }} />}

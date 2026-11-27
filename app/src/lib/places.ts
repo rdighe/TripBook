@@ -2,12 +2,12 @@
 // then Google Places) and real travel times between stops
 // (OpenStreetMap routing), cached on the phone like the website caches them. Both are best effort.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { api } from './api';
+import { api, SERVER } from './api';
 import { kv } from './storage';
 import { legKey, photoKey } from '../core/trip';
 
 type Photo = { src: string; title: string; desc?: string; credit?: string; page?: string; from?: string } | null;
-type Pick = { hide?: boolean; n?: number };
+type Pick = { hide?: boolean; n?: number; file?: string; byName?: string };
 // Each place's candidate photos from the server, best first (an empty list when there are none).
 const PHOTOS: Record<string, NonNullable<Photo>[]> = kv.get('tb:photos4', {});
 const photoQ: { k: string; name: string; near: any; res: (p: NonNullable<Photo>[]) => void }[] = [];
@@ -21,8 +21,11 @@ export function setPhotoPicks(p: Record<string, Pick> | undefined) {
   PICKS = next; picksVersion++; pickSubs.forEach(f => f());
 }
 const usePicksVersion = () => useSyncExternalStore(f => { pickSubs.add(f); return () => pickSubs.delete(f); }, () => picksVersion);
+// A photo a tripmate added is one of the trip's files (pick.file is its path); Photo sends the session to load it.
 const choose = (k: string, list: NonNullable<Photo>[] | undefined): Photo | undefined => {
-  if (!list) return undefined; const pk = PICKS[k]; if (pk?.hide || !list.length) return null;
+  const pk = PICKS[k];
+  if (pk?.file && !pk.hide) return { src: SERVER + pk.file, title: '', credit: pk.byName ? `added by ${pk.byName}` : '', from: 'upload' };
+  if (!list) return undefined; if (pk?.hide || !list.length) return null;
   return list[(pk?.n || 0) % list.length];
 };
 
@@ -57,7 +60,7 @@ export function usePhotoChoice(name: string | null, near: { lat: number; lng: nu
     let live = true; candidates(k, name, near).then(r => live && setList(r)); return () => { live = false; };
   }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
   const pk = PICKS[k] || {};
-  return { key: k, photo: name ? choose(k, list) : null, count: list?.length || 0, n: pk.n || 0, hidden: !!pk.hide };
+  return { key: k, photo: name ? choose(k, list) : null, count: list?.length || 0, n: pk.n || 0, hidden: !!pk.hide, mine: !!pk.file && !pk.hide };
 }
 
 /* Travel legs */

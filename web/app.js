@@ -63,12 +63,41 @@ const fLOC = n => (LOCAL === 'USD' ? '$' : LOCAL + ' ') + n.toLocaleString('en-U
 
 /* ---------- stops ---------- */
 const posOf = s => s.lat != null ? { lat: s.lat, lng: s.lng, name: s.addr || s.title } : TRIP.places[s.place] || null;
+/* Keeping days in time order (as app/src/core/trip.js): a stop with a time goes before the first later one; stops
+   without a time keep their places. */
+const minutesOf = t => {
+  const m = /^~?\s*(\d{1,2})(?:[:h.](\d{2}))?\s*([ap])?\.?m?\b/i.exec(String(t || '').trim()); if (!m || (m[2] == null && !m[3])) return null;
+  const h = +m[1] % (m[3] ? 12 : 24) + (/p/i.test(m[3] || '') ? 12 : 0); return h * 60 + +(m[2] || 0);
+};
+function placeByTime(di, key) {
+  const d = TRIP.days[di]; if (!d) return;
+  const list = dayStops(di), st = list.find(x => x.key === key), t = minutesOf(st?.time); if (!st || t == null) return;
+  const rest = list.filter(x => x.key !== key), at = rest.findIndex(x => { const m = minutesOf(x.time); return m != null && m > t; });
+  const keys = rest.map(x => x.key); keys.splice(at < 0 ? keys.length : at, 0, key);
+  // Saved even when it looks unchanged, so the stop stays put when untimed stops are added after it.
+  E.order[d.date] = keys; E.orderAt[d.date] = now();
+}
+function sortDayByTime(di) {
+  const d = TRIP.days[di], list = dayStops(di), timed = list.filter(x => minutesOf(x.time) != null), sorted = timed.slice().sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
+  if (sorted.every((x, i) => x === timed[i])) return toast('Already in time order');
+  let k = 0; E.order[d.date] = list.map(x => (minutesOf(x.time) != null ? sorted[k++].key : x.key)); E.orderAt[d.date] = now();
+  logAct('sorted by time', dayLabel(di)); refreshAll(); toast('Sorted by time');
+}
+function moveStopTo(di, key, to) {
+  const d = TRIP.days[di], keys = dayStops(di).map(x => x.key), from = keys.indexOf(key); if (from < 0 || from === to) return;
+  const title = dayStops(di)[from].title; keys.splice(from, 1); keys.splice(to, 0, key);
+  E.order[d.date] = keys; E.orderAt[d.date] = now(); logAct('moved', `${title} ${to < from ? 'earlier' : 'later'} on ${dayLabel(di)}`);
+}
 function dayStops(di) {
   const d = TRIP.days[di], hid = hiddenSet();
   const base = d.stops.map((s, i) => ({ ...s, ...(E.stopEdits[`${d.date}:b${i}`] || {}), key: 'b' + i, base: true })).filter(s => !hid.has(`${d.date}:${s.key}`));
   const list = [...base, ...(E.stops[d.date] || []).map(s => ({ ...s, key: s.id, user: true, ...(s.ai ? { status: 'claude' } : {}) }))];
   const ord = E.order[d.date];
   if (ord) list.sort((a, b) => { const ia = ord.indexOf(a.key), ib = ord.indexOf(b.key); return (ia < 0 ? 1e3 + list.indexOf(a) : ia) - (ib < 0 ? 1e3 + list.indexOf(b) : ib); });
+  // Added stops nobody has placed by hand (none of the day's order mentions them) go in time order when they have a time,
+  // so a 12:00 lunch added after the day was arranged doesn't land at the end of it.
+  const loose = list.filter(s => s.user && !(ord || []).includes(s.key) && minutesOf(s.time) != null);
+  loose.forEach(s => { list.splice(list.indexOf(s), 1); const t = minutesOf(s.time), at = list.findIndex(x => { const m = minutesOf(x.time); return m != null && m > t; }); list.splice(at < 0 ? list.length : at, 0, s); });
   let n = 0; list.forEach(s => { s._n = posOf(s) && s.status !== 'claude' && s.type !== 'note' && !isLodgePill(s) ? ++n : null; });
   return list;
 }
@@ -166,7 +195,7 @@ const TABS = [['overview', 'Overview'], ['itinerary', 'Itinerary'], ['explore', 
 const SUB = { people: 'Tripmates', files: 'Files', activity: 'Activity' };
 let view = location.hash.slice(1) || 'overview'; if (!TABS.some(t => t[0] === view) && !SUB[view]) view = 'overview';
 const desktop = () => matchMedia('(min-width: 1000px)').matches;
-let showIdeas = store.get('ideas', true), mapDay = -1, selKey = null, chipDay = 0;
+let showIdeas = store.get('ideas', true), mapDay = -1, selKey = null, chipDay = 0, reorderDay = -1;
 
 const app = $('#app');
 const TAB_IC = { overview: 'grid', itinerary: 'calendar', explore: 'compass', budget: 'wallet', menu: 'more' }, TAB_L = { budget: 'Budget', menu: 'More' };
@@ -442,11 +471,45 @@ function dayHTML(di) {
     <div class="day-head"><h2 class="h-xl"><span class="dd" style="background:${d.color}"></span>${dayLong(d.date)}</h2>
       <input class="subhead" data-subhead="${di}" value="${esc(dayTitle(d))}" placeholder="Add subheading" aria-label="Subheading for ${fmtShort(d.date)}" ${CAN_EDIT ? '' : 'disabled'}>
       <button class="icon-btn" data-daymenu="${di}" aria-label="Day options">${ic('dots')}</button></div>
-    <div class="day-tools">${CAN_EDIT ? `<button class="optimize edit-only" data-optimize="${di}">${ic('route')}Optimize route</button>` : ''}${tm ? `<span class="day-total">${CAN_EDIT ? '· ' : ''}${dur(tm)}, ${dist(tk)}</span>` : ''}</div>
-    ${items || `<p class="empty-day">Nothing planned yet. Add places, notes or bookings to this day.</p>`}
+    <div class="day-tools">${reorderDay === di ? `<button class="btn sm black" data-reorderdone>Done</button><span class="day-total">Drag the handles to change the order.</span>`
+      : `${CAN_EDIT ? `<button class="optimize edit-only" data-optimize="${di}">${ic('route')}Optimize route</button>${list.length > 1 ? `<button class="optimize edit-only" data-reorder="${di}">${ic('up')}Reorder</button>` : ''}` : ''}${tm ? `<span class="day-total">${CAN_EDIT ? '· ' : ''}${dur(tm)}, ${dist(tk)}</span>` : ''}`}</div>
+    ${reorderDay === di ? reorderHTML(di, list) : items || `<p class="empty-day">Nothing planned yet. Add places, notes or bookings to this day.</p>`}
     ${CAN_EDIT ? `<div class="add-row edit-only"><div class="search">${ic('pin')}<input class="field" data-add="${di}" placeholder="Add a place" autocomplete="off" aria-label="Add a place to ${fmtShort(d.date)}"></div>
       <button class="sq-btn" data-addnote="${di}" aria-label="Add a note">${ic('note')}</button><button class="sq-btn" data-addtodo aria-label="Add a to-do">${ic('checklist')}</button></div>` : ''}
   </section>`;
+}
+function reorderHTML(di, list) {
+  afterRender.push(() => wireReorder(di));
+  return `<ol class="ro-list" data-ro="${di}">${list.map(s => `<li class="ro-row" data-key="${esc(s.key)}"><span class="ro-n" style="${s._n ? `background:${TRIP.days[di].color};color:#fff` : ''}">${s._n || (s.status === 'claude' ? ic('sparkle', 'xs') : ic('pin', 'xs'))}</span>
+    <span class="ro-t"><b>${esc(s.title)}</b>${s.time ? `<small>${esc(s.time)}</small>` : ''}</span><span class="ro-h" aria-label="Drag to reorder" role="button" tabindex="0">${ic('dots')}</span></li>`).join('')}</ol>`;
+}
+/* Dragging a row in reorder mode: the row follows the pointer, the others slide aside, and letting go saves the order.
+   Arrow keys on a handle move its row up or down. */
+function wireReorder(di) {
+  const ol = document.querySelector(`[data-ro="${di}"]`); if (!ol) return;
+  const rows = [...ol.children];
+  ol.addEventListener('pointerdown', e => {
+    const row = e.target.closest('.ro-row'); if (!row) return;
+    e.preventDefault(); const from = rows.indexOf(row), h = row.offsetHeight + 8, y0 = e.clientY; let to = from;
+    row.classList.add('dragging'); row.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const dy = ev.clientY - y0; to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h)));
+      row.style.transform = `translateY(${dy}px)`;
+      rows.forEach((r2, i) => { if (r2 === row) return; r2.style.transform = from < to && i > from && i <= to ? `translateY(${-h}px)` : from > to && i < from && i >= to ? `translateY(${h}px)` : ''; });
+    };
+    const up = () => {
+      row.removeEventListener('pointermove', move); row.removeEventListener('pointerup', up); row.removeEventListener('pointercancel', up);
+      if (to !== from) { moveStopTo(di, row.dataset.key, to); saveE(); }
+      refreshAll();
+    };
+    row.addEventListener('pointermove', move); row.addEventListener('pointerup', up); row.addEventListener('pointercancel', up);
+  });
+  ol.addEventListener('keydown', e => {
+    const row = e.target.closest('.ro-row'); if (!row || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault(); const from = rows.indexOf(row), to = from + (e.key === 'ArrowUp' ? -1 : 1); if (to < 0 || to >= rows.length) return;
+    moveStopTo(di, row.dataset.key, to); saveE(); refreshAll();
+    setTimeout(() => document.querySelector(`[data-ro="${di}"] [data-key="${CSS.escape(row.dataset.key)}"] .ro-h`)?.focus(), 30);
+  });
 }
 function stopHTML(d, di, s) {
   const p = posOf(s), sug = s.status === 'claude', sel = selKey === di + '|' + s.key;
@@ -473,6 +536,7 @@ function addStop(di, v, extra = {}) {
   const date = TRIP.days[di].date;
   (E.stops[date] ||= []).push({ id: uid(), type: extra.type || 'place', title: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, time: extra.time || '', note: extra.note || '', tags: v.tags || '', by: ME, at: now(), upd: now() });
   if (E.order[date]) E.order[date].push(E.stops[date].at(-1).id);
+  if (extra.time) placeByTime(di, E.stops[date].at(-1).id);
   logAct('added', `${v.name} to ${dayLabel(di)}`); refreshAll(); toast(`Added to ${dayName(date)}`);
 }
 /* Day chips: scroll the page (the window on phones, the content column on desktop) to a day without letting the
@@ -525,10 +589,13 @@ function dayRouteUrl(di) {
 async function dayMenu(di) {
   const url = dayRouteUrl(di);
   const a = await actionSheet(fmtShort(TRIP.days[di].date), [{ label: 'Show on map', icon: 'map', value: 'map' }, ...(url ? [{ label: 'Open route in Google Maps', icon: 'dir', value: 'gm' }] : []),
+    ...(CAN_EDIT && dayStops(di).length > 1 ? [{ label: 'Reorder stops', icon: 'up', value: 'reorder', sub: 'Drag them into a new order' }, { label: 'Sort by time', icon: 'clock', value: 'sort', sub: 'Timed stops in time order; others stay put' }] : []),
     ...(CAN_EDIT ? [{ label: 'Suggest things to do', icon: 'sparkle', value: 'ideas', sub: 'Ideas from TripBook assistant, added as suggestions' }, { label: 'Optimize route', icon: 'route', value: 'opt', sub: 'Shortest order between the first and last place' }, { label: 'Add a note', icon: 'note', value: 'note' }] : [])]);
   if (a === 'map') openMap(di);
   if (a === 'gm') openExternal(url);
   if (a === 'opt') optimizeDay(di);
+  if (a === 'reorder') { reorderDay = di; refreshAll(); }
+  if (a === 'sort') sortDayByTime(di);
   if (a === 'ideas') suggestForDay(di);
   if (a === 'note') noteSheet(di);
 }
@@ -555,19 +622,44 @@ function noteSheet(di) {
 /* Under a stop's or a saved place's photo: where it's from, and (for editors) "Another photo" and "Remove photo", or
    "Show a photo" once removed. The choice goes in the trip's edits, so everyone sees the same photo (the app too). */
 function photoTools(k, name, reopen) {
-  const l = CANDS[k], ph = PHOTOS[k];
-  if (!l?.length) return '';
+  const l = CANDS[k] || [], ph = PHOTOS[k], mine = !!PHOTO_PICKS[k]?.file && !PHOTO_PICKS[k]?.hide;
+  if (!l.length && !ph && !CAN_EDIT) return '';
   const credit = ph?.credit ? `<p class="t-foot muted" style="margin:0 4px 8px">Photo: ${ph.page ? `<a data-href="${esc(ph.page)}">${esc(ph.credit)}</a>` : esc(ph.credit)}</p>` : '';
   const btn = (act, icon, label) => `<button class="btn sm" data-photopick="${act}" data-pk="${esc(k)}" data-pn="${esc(name)}" data-reopen="${esc(reopen)}">${ic(icon, 'sm')}${label}</button>`;
-  return `${credit}${CAN_EDIT ? `<div class="edit-only" style="display:flex;gap:8px;flex-wrap:wrap;margin:0 2px 14px">${ph ? `${l.length > 1 ? btn('next', 'layers', 'Another photo') : ''}${btn('hide', 'x', 'Remove photo')}` : btn('show', 'plus', 'Show a photo')}</div>` : ''}`;
+  const others = mine ? l.length > 0 : l.length > 1;
+  return `${credit}${CAN_EDIT ? `<div class="edit-only" style="display:flex;gap:8px;flex-wrap:wrap;margin:0 2px 14px">${
+    ph || mine ? `${others ? btn('next', 'layers', 'Another photo') : ''}${btn('upload', 'plus', mine ? 'Change your photo' : 'Use your own photo')}${btn('hide', 'x', 'Remove photo')}`
+      : `${btn('upload', 'plus', 'Add a photo')}${l.length ? btn('show', 'layers', 'Show a found photo') : ''}`}</div>` : ''}`;
+}
+/* Upload a photo from this device as the place's photo: it is saved with the trip's files (res photo:<key>, kept out of
+   the Files list) and chosen for everyone. */
+function uploadPhoto(b) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    if (!/^image\//.test(f.type)) return toast('Choose a photo');
+    if (f.size > 20e6) return toast(`${f.name} is over 20 MB`);
+    toast('Adding the photo…');
+    try {
+      const j = await uploadFile(f, `photo:${b.dataset.pk}`.slice(0, 64));
+      E.photoPicks[b.dataset.pk] = { file: `/api/trips/${TRIP_ID}/files/${j.id}`, byName: String(ME || '').split(' ')[0], at: now(), by: ME };
+      setPhotoPicks(E.photoPicks); logAct('added a photo of', b.dataset.pn);
+      await pickFileSrc(E.photoPicks[b.dataset.pk].file); setPhotoPicks(E.photoPicks);
+      closeSheets(); refreshAll(); toast('Photo added');
+      const [kind, a, c] = b.dataset.reopen.split(':'); if (kind === 'stop') stopSheet(+a, c); else if (kind === 'res') resSheet(a); else placeSheet(a);
+    } catch (err) { toast(err.message || 'Couldn’t add that photo'); }
+  };
+  inp.click();
 }
 function pickPhoto(b) {
   const k = b.dataset.pk, cur = E.photoPicks[k] || {}, act = b.dataset.photopick;
-  E.photoPicks[k] = { ...(act === 'hide' ? { hide: true, n: cur.n || 0 } : { n: (cur.n || 0) + (act === 'next' ? 1 : 0) }), at: now(), by: ME };
+  if (act === 'upload') return uploadPhoto(b);
+  // "Another photo" from your own photo goes back to the first found one.
+  E.photoPicks[k] = { ...(act === 'hide' ? { hide: true, n: cur.n || 0 } : { n: cur.file && !cur.hide ? cur.n || 0 : (cur.n || 0) + (act === 'next' ? 1 : 0) }), at: now(), by: ME };
   setPhotoPicks(E.photoPicks);
   logAct(act === 'hide' ? 'removed the photo of' : act === 'next' ? 'changed the photo of' : 'restored the photo of', b.dataset.pn);
   closeSheets(); refreshAll();
-  const [kind, a, c] = b.dataset.reopen.split(':'); if (kind === 'stop') stopSheet(+a, c); else placeSheet(a);
+  const [kind, a, c] = b.dataset.reopen.split(':'); if (kind === 'stop') stopSheet(+a, c); else if (kind === 'res') resSheet(a); else placeSheet(a);
 }
 
 /* place / stop sheet */
@@ -577,7 +669,7 @@ function stopSheet(di, key) {
   const p = posOf(s), r = allReservations().find(x => x.id === s.res), files = (FILES || []).filter(f => f.res === `stop:${d.date}:${key}`);
   const ro = !CAN_EDIT || s.status === 'claude', name = isLodgePill(s) ? lodgeName(s) : photoName(s), cp = PRIVATE ? null : ctxPhoto(di, s);
   const ph = cp && PHOTOS[photoKey(cp.name, cp.near)], own = ph && cp.name === name;
-  const body = `${ph ? `<img class="sheet-ph" src="${esc(bigger(ph.src, 960))}" alt="">` : cp && !(photoKey(cp.name, cp.near) in CANDS) ? photoSlot(cp.name, cp.near, 'sheet-ph') : ''}
+  const body = `${ph ? `<img class="sheet-ph" src="${esc(bigger(ph.src, 960))}" alt="">` : cp && PHOTOS[photoKey(cp.name, cp.near)] === undefined ? photoSlot(cp.name, cp.near, 'sheet-ph') : ''}
     ${cp ? photoTools(photoKey(cp.name, cp.near), cp.name, `stop:${di}:${key}`) : ''}
     <h2 class="h-l" style="margin:0 2px 4px">${esc(isLodgePill(s) ? lodgeName(s) : s.title)}</h2>
     ${own && ph.desc ? `<p class="muted" style="margin:0 2px 12px">${esc(cap(ph.desc))} · <a data-href="https://en.wikipedia.org/wiki/${encodeURIComponent(ph.title.replace(/ /g, '_'))}">Wikipedia</a></p>` : p?.name && p.name !== s.title ? `<p class="muted" style="margin:0 2px 12px">${esc(p.name)}</p>` : ''}
@@ -602,8 +694,8 @@ function stopSheet(di, key) {
     onRight: api => {
       const nd = +api.el.querySelector('#sDay').value, time = api.el.querySelector('#sTime').value.trim(), note = api.el.querySelector('#sNote').value.trim(), title = api.el.querySelector('#sTitle')?.value.trim();
       if (nd !== di) moveToDay(di, s, nd, { time, note, title });
-      else if (s.user) { const u = E.stops[d.date].find(x => x.id === key); Object.assign(u, { time, note, title: title || u.title, upd: now(), updBy: ME }); logAct('edited', `${u.title} on ${dayLabel(di)}`); }
-      else { E.stopEdits[`${d.date}:${key}`] = { time, note, upd: now(), by: ME }; logAct('edited', `${s.title} on ${dayLabel(di)}`); }
+      else if (s.user) { const u = E.stops[d.date].find(x => x.id === key), moved = (u.time || '') !== time; Object.assign(u, { time, note, title: title || u.title, upd: now(), updBy: ME }); if (moved) placeByTime(di, key); logAct('edited', `${u.title} on ${dayLabel(di)}`); }
+      else { const moved = (s.time || '') !== time; E.stopEdits[`${d.date}:${key}`] = { time, note, upd: now(), by: ME }; if (moved) placeByTime(di, key); logAct('edited', `${s.title} on ${dayLabel(di)}`); }
       api.close(); refreshAll();
     },
     mount: api => { hydratePhotos(api.el); api.el.addEventListener('click', e => {
@@ -845,12 +937,19 @@ function openMap(di = mapDay) {
 }
 
 /* ================= Bookings ================= */
+/* A booking's photo (not flights'): the one its itinerary stop shows, keyed the same way (photoName, its pin). */
+function resPhoto(r) {
+  if (PRIVATE || r.kind === 'flight') return '';
+  const name = photoName({ title: r.title, place: r.place }), near = r.lat != null ? { lat: r.lat, lng: r.lng } : null, k = photoKey(name, near), ph = PHOTOS[k];
+  return `${ph ? `<img class="sheet-ph" src="${esc(bigger(ph.src, 960))}" alt="">` : ph === undefined ? photoSlot(name, near, 'sheet-ph') : ''}${photoTools(k, name, `res:${r.id}`)}`;
+}
 function resSheet(id) {
   const r = allReservations().find(x => x.id === id); if (!r) return;
   const p = TRIP.places[r.place] || (r.lat != null ? { lat: r.lat, lng: r.lng } : null);
   const files = (FILES || []).filter(f => f.res === r.id), docs = TRIP.docs.filter(d => d.res === r.id);
   const kv = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : '';
   const body = `<div style="display:flex;gap:14px;align-items:center;margin:0 2px 16px"><span class="res-card"><span class="badge ${r.kind}" style="width:52px;height:52px">${ic(RES_KINDS[r.kind]?.[1] || 'ticket', 'lg')}</span></span><h2 class="h-l">${esc(r.title)}</h2></div>
+    ${resPhoto(r)}
     ${r.flag ? `<p style="margin:0 2px 14px;color:var(--amber);font-weight:700">${esc(r.flag)}</p>` : ''}
     <div class="card" style="padding:4px 16px;margin-bottom:14px">
       ${!PRIVATE && r.conf ? `<div class="kv"><span>Confirmation</span><span class="kv-row"><span class="conf" style="font-size:20px">${esc(r.conf)}</span><button class="btn sm" data-copy="${esc(r.conf)}">${ic('copy', 'sm')}Copy</button></span></div>` : ''}
@@ -891,7 +990,12 @@ function createReservation(d) {
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: t });
   if (d.toDay) {
-    const stop = (date, x) => { if (inTrip(date)) (E.stops[date] ||= []).push({ id: uid(), type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: ME, at: t, upd: t, ...x }); };
+    const stop = (date, x) => {
+      if (!inTrip(date)) return;
+      const sid = uid(); (E.stops[date] ||= []).push({ id: sid, type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: ME, at: t, upd: t, ...x });
+      if (E.order[date]) E.order[date].push(sid);
+      if (x.time) placeByTime(TRIP.days.findIndex(dd => dd.date === date), sid);
+    };
     const segs = (d.segments || []).filter(g => inTrip(g.date));
     if (d.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
     else stop(d.date, { title: d.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
@@ -902,7 +1006,8 @@ function createReservation(d) {
 }
 async function uploadFile(file, res) {
   const r = await fetch(`${API}/api/trips/${TRIP_ID}/files?name=${encodeURIComponent(file.name)}&res=${encodeURIComponent(res)}`, { method: 'POST', headers: { Authorization: authHeader(), 'Content-Type': file.type || 'application/octet-stream' }, body: file });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed');
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed');
+  return j;
 }
 /* Read a booking confirmation (PDF, saved email or screenshot) with the assistant and return what it found. */
 async function readConfirmation(file) {
@@ -1033,8 +1138,9 @@ function addResSheet(kind = 'flight', imported = null) {
 }
 
 /* ================= Files ================= */
-let FILES = LSJ.get(`tb:c:files:${TRIP_ID}`, []);
-async function loadFiles() { if (PRIVATE) return; try { FILES = (await apiFetch(`/api/trips/${TRIP_ID}/files`)).files; LSJ.set(`tb:c:files:${TRIP_ID}`, FILES); if (['files', 'overview'].includes(view)) refreshAll(); } catch {} }
+const notPhoto = f => !/^photo:/.test(f.res || '');
+let FILES = LSJ.get(`tb:c:files:${TRIP_ID}`, []).filter(notPhoto);
+async function loadFiles() { if (PRIVATE) return; try { FILES = (await apiFetch(`/api/trips/${TRIP_ID}/files`)).files.filter(notPhoto); LSJ.set(`tb:c:files:${TRIP_ID}`, FILES); if (['files', 'overview'].includes(view)) refreshAll(); } catch {} }
 const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fileItem = f => `<button class="menu-item" data-file="${f.id}">${ic('clip')}<span style="flex:1;min-width:0">${esc(f.name)}<small>${fmtSize(f.size)} · ${esc(f.by || '')} · ${ago(f.created)}</small></span>${CAN_EDIT ? `<span class="icon-btn edit-only" role="button" data-delfile="${f.id}" aria-label="Delete ${esc(f.name)}" style="color:var(--ink-3)">${ic('trash', 'sm')}</span>` : ''}</button>`;
 function filesHTML() {
@@ -1359,6 +1465,8 @@ document.addEventListener('click', async e => {
   const ls = t.closest('[data-list]'); if (ls) { openList = openList === ls.dataset.list ? null : ls.dataset.list; return refreshAll(); }
   const dm = t.closest('[data-daymenu]'); if (dm) return dayMenu(+dm.dataset.daymenu);
   const op = t.closest('[data-optimize]'); if (op) return optimizeDay(+op.dataset.optimize);
+  const ro = t.closest('[data-reorder]'); if (ro) { reorderDay = +ro.dataset.reorder; return refreshAll(); }
+  if (t.closest('[data-reorderdone]')) { reorderDay = -1; return refreshAll(); }
   const an = t.closest('[data-addnote]'); if (an) return noteSheet(+an.dataset.addnote);
   if (t.closest('[data-addtodo]')) return addTodoSheet();
   const mode = t.closest('[data-mode]'); if (mode) { legModes[mode.dataset.mode] = mode.dataset.cur === 'walk' ? 'car' : 'walk'; store.set('legModes', legModes); return refreshAll(); }

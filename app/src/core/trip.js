@@ -65,6 +65,10 @@ export function dayStops(T, E, di) {
   const list = [...base, ...(E.stops[d.date] || []).map(s => ({ ...s, key: s.id, user: true, ...(s.ai ? { status: 'claude' } : {}) }))];
   const ord = E.order[d.date];
   if (ord) list.sort((a, b) => { const ia = ord.indexOf(a.key), ib = ord.indexOf(b.key); return (ia < 0 ? 1e3 + list.indexOf(a) : ia) - (ib < 0 ? 1e3 + list.indexOf(b) : ib); });
+  // Added stops nobody has placed by hand (none of the day's order mentions them) go in time order when they have a time,
+  // so a 12:00 lunch added after the day was arranged doesn't land at the end of it.
+  const loose = list.filter(s => s.user && !(ord || []).includes(s.key) && minutesOf(s.time) != null);
+  loose.forEach(s => { list.splice(list.indexOf(s), 1); const t = minutesOf(s.time), at = list.findIndex(x => { const m = minutesOf(x.time); return m != null && m > t; }); list.splice(at < 0 ? list.length : at, 0, s); });
   let n = 0; list.forEach(s => { s._n = posOf(T, s) && s.status !== 'claude' && s.type !== 'note' && !isLodgePill(s) ? ++n : null; });
   return list;
 }
@@ -108,6 +112,7 @@ export function addStop(T, E, me, di, v, extra = {}) {
   const date = T.days[di].date, at = Date.now();
   (E.stops[date] ||= []).push({ id: uid(), type: extra.type || 'place', title: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, time: extra.time || '', note: extra.note || '', tags: v.tags || '', by: me, at, upd: at });
   if (E.order[date]) E.order[date].push(E.stops[date].at(-1).id);
+  if (extra.time) placeByTime(T, E, di, E.stops[date].at(-1).id);
   logAct(E, me, 'added', `${v.name} to ${fmtShort(date)}`);
 }
 export function setDayTitle(E, me, d, t) { t = t.trim(); E.dayTitles[d.date] = { t, at: Date.now(), by: me }; logAct(E, me, 'renamed', `${fmtShort(d.date)} to “${t}”`); }
@@ -248,10 +253,14 @@ export function saveStop(T, E, me, di, s, { time = '', note = '', title = '', da
   if (day !== di) return moveToDay(T, E, me, di, s, day, { time, note, title });
   if (s.user) {
     const u = (E.stops[d.date] || []).find(x => x.id === s.key); if (!u) return;
+    const moved = (u.time || '') !== time;
     Object.assign(u, { time, note, title: title || u.title, upd: Date.now(), updBy: me });
+    if (moved) placeByTime(T, E, di, s.key);
     logAct(E, me, 'edited', `${u.title} on ${fmtShort(d.date)}`);
   } else {
+    const moved = (s.time || '') !== time;
     E.stopEdits[`${d.date}:${s.key}`] = { time, note, upd: Date.now(), by: me };
+    if (moved) placeByTime(T, E, di, s.key);
     logAct(E, me, 'edited', `${s.title} on ${fmtShort(d.date)}`);
   }
 }
@@ -318,7 +327,12 @@ export function createReservation(T, E, me, people, d) {
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, by: me, at: t });
   if (d.toDay) {
-    const stop = (date, x) => { if (inTrip(date)) (E.stops[date] ||= []).push({ id: uid(), type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: me, at: t, upd: t, ...x }); };
+    const stop = (date, x) => {
+      if (!inTrip(date)) return;
+      const sid = uid(); (E.stops[date] ||= []).push({ id: sid, type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: me, at: t, upd: t, ...x });
+      if (E.order[date]) E.order[date].push(sid);
+      if (x.time) placeByTime(T, E, T.days.findIndex(dd => dd.date === date), sid);
+    };
     const segs = (d.segments || []).filter(g => inTrip(g.date));
     if (d.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
     else stop(d.date, { title: d.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
@@ -500,5 +514,38 @@ export function stopFlight(T, E, di, s) {
 export function setPhotoPick(E, me, key, name, pick) {
   E.photoPicks ||= {};
   E.photoPicks[key] = { ...pick, at: Date.now(), by: me };
-  logAct(E, me, pick.hide ? 'removed the photo of' : pick.n ? 'changed the photo of' : 'restored the photo of', name);
+  logAct(E, me, pick.file ? 'added a photo of' : pick.hide ? 'removed the photo of' : pick.n ? 'changed the photo of' : 'restored the photo of', name);
+}
+
+/* ---------- keeping days in time order ---------- */
+const minutesOf = t => {
+  const m = /^~?\s*(\d{1,2})(?:[:h.](\d{2}))?\s*([ap])?\.?m?\b/i.exec(String(t || '').trim()); if (!m || (m[2] == null && !m[3])) return null;
+  const h = +m[1] % (m[3] ? 12 : 24) + (/p/i.test(m[3] || '') ? 12 : 0); return h * 60 + +(m[2] || 0);
+};
+/** Put one stop where its time belongs among the day's timed stops (before the first later one); stops without a
+ *  time keep their places. Called when a stop is added or its time changes. */
+export function placeByTime(T, E, di, key) {
+  const d = T.days[di]; if (!d) return;
+  const list = dayStops(T, E, di), s = list.find(x => x.key === key), t = minutesOf(s?.time);
+  if (!s || t == null) return;
+  const rest = list.filter(x => x.key !== key), at = rest.findIndex(x => { const m = minutesOf(x.time); return m != null && m > t; });
+  const keys = rest.map(x => x.key); keys.splice(at < 0 ? keys.length : at, 0, key);
+  // Saved even when it looks unchanged, so the stop stays put when untimed stops are added after it.
+  E.order[d.date] = keys; E.orderAt[d.date] = Date.now();
+}
+/** Sort a day's timed stops by time, leaving untimed ones where they are. Returns false if it was already in order. */
+export function sortDayByTime(T, E, me, di) {
+  const d = T.days[di], list = dayStops(T, E, di);
+  const timed = list.filter(x => minutesOf(x.time) != null), sorted = timed.slice().sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
+  if (sorted.every((x, i) => x === timed[i])) return false;
+  let k = 0; const keys = list.map(x => (minutesOf(x.time) != null ? sorted[k++].key : x.key));
+  E.order[d.date] = keys; E.orderAt[d.date] = Date.now();
+  logAct(E, me, 'sorted by time', fmtShort(d.date));
+  return true;
+}
+/** Move a stop to a new position in its day (indexes in dayStops order). */
+export function moveStopTo(T, E, me, di, key, to) {
+  const list = dayStops(T, E, di), from = list.findIndex(x => x.key === key);
+  if (from < 0 || from === to) return;
+  moveStop(T, E, me, di, from, Math.max(0, Math.min(list.length - 1, to)));
 }

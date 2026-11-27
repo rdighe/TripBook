@@ -8,7 +8,8 @@ const lists = new Map<string, TripFile[]>(), subs = new Set<() => void>();
 let version = 0;
 
 export async function reloadFiles(id: string) {
-  try { const r = await api<{ files: TripFile[] }>(`/api/trips/${id}/files`); lists.set(id, r.files); kv.set(`tb:c:files:${id}`, r.files); version++; subs.forEach(f => f()); } catch {}
+  // Photos people added to places (res photo:<key>) show as those places' photos, not as files.
+  try { const r = await api<{ files: TripFile[] }>(`/api/trips/${id}/files`), fs = r.files.filter(f => !/^photo:/.test(f.res || '')); lists.set(id, fs); kv.set(`tb:c:files:${id}`, fs); version++; subs.forEach(f => f()); } catch {}
 }
 export async function deleteFile(id: string, f: TripFile) {
   await api(`/api/trips/${id}/files/${f.id}`, { method: 'DELETE' });

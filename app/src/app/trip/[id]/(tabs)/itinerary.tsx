@@ -88,6 +88,7 @@ export default function Itinerary() {
       { label: 'Show on map', icon: 'map.fill', color: c.blue, onPress: () => router.push({ pathname: '/trip/[id]/map', params: { id, day: String(di) } }) },
       url ? { label: 'Open route in Google Maps', sub: 'Driving directions through the day', icon: 'arrow.triangle.turn.up.right.diamond.fill', color: '#2b8a3e', onPress: () => Linking.openURL(url) } : null,
       canEdit && days[di].list.length > 1 ? { label: 'Reorder stops', sub: 'Or hold any stop', icon: 'arrow.up.arrow.down', color: c.purple, onPress: () => startReorder(di) } : null,
+      canEdit && days[di].list.length > 1 ? { label: 'Sort by time', sub: 'Timed stops in time order; others stay put', icon: 'clock', color: '#1c7ed6', onPress: () => { let changed = false; t.edit(E => { changed = core.sortDayByTime(T, E, me, di); }); if (!changed) Alert.alert('Already in time order'); } } : null,
       canEdit ? { label: 'Optimize route', sub: 'The shortest order for places without set times', icon: 'point.topleft.down.to.point.bottomright.curvepath', color: '#0b7285', onPress: () => optimize(di) } : null,
       canEdit ? { label: 'Add a note', icon: 'note.text', color: '#b25e09', onPress: () => addNote(di) } : null,
       canEdit ? { label: 'Suggest things to do', sub: 'Ask the TripBook assistant', icon: 'sparkles', color: c.coral, onPress: () => router.navigate(`/trip/${id}/explore`) } : null,

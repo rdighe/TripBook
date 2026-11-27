@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Alert, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../../../components/Text';
 import { FileItems } from '../../../components/Files';
+import { PhotoPicker } from '../../../components/PhotoPicker';
 import { Group, KV, MenuItem, SheetBar } from '../../../components/Form';
 import { Button, Icon, Pill, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';
@@ -31,6 +32,8 @@ export default function Reservation() {
           <View style={[st.badge, { backgroundColor: tone[0] }]}><Icon name={core.RES_KINDS[r.kind]?.[1] || 'ticket.fill'} size={26} color={tone[1]} /></View>
           <Text style={[type.l, { color: c.ink, flex: 1 }]} selectable>{r.title}</Text>
         </View>
+        {r.kind !== 'flight' ? <PhotoPicker tripId={id} me={me} name={core.photoName(T, { title: r.title, place: r.place })} near={r.lat != null ? { lat: r.lat, lng: r.lng } : null} canEdit={canEdit}
+          onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, r.title, pick))} /> : null}
         {r.flag ? <Text style={{ color: c.amber, fontWeight: '700', marginBottom: 14, marginHorizontal: 4 }}>{r.flag}</Text> : null}
         <Group>
           {r.conf ? <KV k="Confirmation"><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
