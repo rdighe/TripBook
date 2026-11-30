@@ -656,3 +656,18 @@ body.embed .fabs { bottom: calc(70px + var(--safe-b)); }
 .ro-t { flex: 1; min-width: 0; display: grid; } .ro-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ro-t small { color: var(--ink-2); font-size: 12.5px; }
 .ro-h { color: var(--ink-3); padding: 6px; }
 @media (prefers-reduced-motion: reduce) { .ro-row { transition: none; } }
+
+/* In-page pickers for dropdowns, dates and times in the iPhone app (enhancePickers in shell.js). */
+.picker-src { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0 !important; pointer-events: none !important; overflow: hidden; }
+.field.picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; }
+.field.picker::after { content: ""; width: 7px; height: 7px; flex: none; margin: -4px 4px 0 0; border: solid var(--ink-3); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.field.picker.empty { color: var(--ink-3); }
+.field.picker:disabled { opacity: .55; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-grid > span { text-align: center; font-size: 12px; color: var(--ink-3); padding: 4px 0; }
+.cal-grid > button { display: grid; place-items: center; text-align: center; padding: 0; min-height: 42px; border: 0; border-radius: 10px; background: var(--fill); color: var(--ink); font: inherit; font-size: 16px; }
+.cal-grid > button.today { box-shadow: 0 0 0 1.5px var(--blue) inset; }
+.cal-grid > button.sel { background: var(--blue); color: #fff; }
+.cal-grid > button:disabled { opacity: .3; }
+.time-grid { grid-template-columns: repeat(4, 1fr); }

@@ -10,6 +10,10 @@ type Photo = { src: string; title: string; desc?: string; credit?: string; page?
 type Pick = { hide?: boolean; n?: number; file?: string; byName?: string };
 // Each place's candidate photos from the server, best first (an empty list when there are none).
 const PHOTOS: Record<string, NonNullable<Photo>[]> = kv.get('tb:photos4', {});
+// A place with no photo anywhere is asked about again after a day (MISS_AT: when it was last missed), so a place you add
+// gets one as soon as one turns up instead of being remembered as photo-less for good. As the website does.
+const MISS_AT: Record<string, number> = kv.get('tb:photos4-miss', {});
+for (const k of Object.keys(PHOTOS)) if (!PHOTOS[k]?.length && Date.now() - (MISS_AT[k] || 0) > 864e5) { delete PHOTOS[k]; delete MISS_AT[k]; }
 const photoQ: { k: string; name: string; near: any; res: (p: NonNullable<Photo>[]) => void }[] = [];
 let photoBusy = 0, savePhotosT: any = null;
 
@@ -40,7 +44,7 @@ function pumpPhotos() {
     const job = photoQ.shift()!; photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
     api<{ photos?: NonNullable<Photo>[]; photo?: Photo }>(`/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`)
-      .then(j => { PHOTOS[job.k] = j.photos || (j.photo ? [j.photo] : []); clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos4', PHOTOS), 500); job.res(PHOTOS[job.k]); })
+      .then(j => { PHOTOS[job.k] = j.photos || (j.photo ? [j.photo] : []); if (!PHOTOS[job.k].length) { MISS_AT[job.k] = Date.now(); kv.set('tb:photos4-miss', MISS_AT); } clearTimeout(savePhotosT); savePhotosT = setTimeout(() => kv.set('tb:photos4', PHOTOS), 500); job.res(PHOTOS[job.k]); })
       .catch(() => job.res([]))
       .finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
