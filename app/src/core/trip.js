@@ -167,6 +167,13 @@ export const bigger = (src, w) => (src && /\/\d+px-/.test(src) ? src.replace(/\/
 const NO_PHOTO = new Set(['flight', 'transfer', 'car', 'note', 'info']);
 export const wantsPhoto = s => !NO_PHOTO.has(s.type) && !isLodgePill(s);
 export const photoName = (T, s) => { const p = T.places[s.place]; return (p && s.status !== 'claude' && !/airport/i.test(p.name) ? p.name : s.title).replace(/^(check (in|out)|land at)\s*·?\s*/i, ''); };
+/** What a booking's photo is of: its place's name (or its own title) and where it is (the booking's own position, else its
+ *  place's), or null for flights. Used by the booking sheet and the travel wallet's cards, so both show the same photo. */
+export function resPhotoSubject(T, r) {
+  if (!r || r.kind === 'flight') return null;
+  const p = r.lat != null ? { lat: r.lat, lng: r.lng } : T.places[r.place];
+  return { name: photoName(T, { title: r.title, place: r.place }), near: p && !p.world && p.lat != null ? { lat: p.lat, lng: p.lng } : null };
+}
 export const tagFrom = desc => { if (!desc) return ''; const t = desc.split(/ (in|near|on|at|of) /)[0]; return t.length > 34 ? '' : t[0].toUpperCase() + t.slice(1); };
 /** The first page from /api/photo that names the place and is within 50 km of it. As web/shell.js wikiPhoto. */
 export function pickPhoto(pages, name, near) {

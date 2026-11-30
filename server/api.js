@@ -413,6 +413,7 @@ async function photoSearch(url) {
       police dog next door doesn't stand in for a hotel), leaving out portraits and pictures of people;
    3. Google Places, when GOOGLE_PLACES_KEY is set (a Maps Platform key with Places API (New) enabled): the place's
       own photo, found by a text search near it. Asked only when 1 and 2 find nothing.
+   4. Openverse (openly licensed photos), when nothing else has one, matched strictly by name (openversePhotos).
    ?q=<name>&lat=&lng=. Returns { photo, photos: [{ src, title, desc, credit, page, from }] } (photo = photos[0]; the
    apps offer the others as "Another photo"). Cached at the edge: 30 days, 7 with a Google photo (its address
    expires), and a day for none, so a key added later takes effect. */
@@ -427,16 +428,32 @@ const distinctive = q => [...new Set(q.toLowerCase().split(/[^a-z0-9à-ÿ]+/).fi
 async function placePhoto(env, url) {
   const q = (url.searchParams.get('q') || '').slice(0, 120).trim(); if (!q) return err(400, 'Missing q');
   const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
-  const key = new Request(`https://tripbook-photo.cache/v3/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
+  const key = new Request(`https://tripbook-photo.cache/v4/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
   const hit = await cache.match(key); if (hit) return hit;
   let photos = [];
   try { photos.push(...await wikipediaPhotos(q, near)); } catch {}
   if (near) try { photos.push(...await commonsPhotos(q, near)); } catch {}
   if (!photos.length && env.GOOGLE_PLACES_KEY && (near || distinctive(q).length >= 2)) try { photos.push(...await googlePhotos(env.GOOGLE_PLACES_KEY, q, near)); } catch {}
+  if (!photos.length) try { photos.push(...await openversePhotos(q)); } catch {}
   photos = photos.slice(0, 8);
   const age = !photos.length ? 86400 : photos.some(p => p.from === 'google') ? 7 * 86400 : 30 * 86400;
   const res = new Response(JSON.stringify({ photo: photos[0] || null, photos }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${age}` } });
   await cache.put(key, res.clone()); return res;
+}
+/* 4. Openverse (openly licensed photos, mostly from Flickr; no key needed), for the hotels, restaurants and tours that
+   Wikipedia and Commons don't have. Openverse has no locations, so a match must name the place outright: every one of
+   its distinctive words, as whole words in the photo's title, and at least two of them unless the one is long and
+   unusual (a proper name like "Babylonstoren"). So "Stay at friends" or "Easy first evening" find nothing rather than
+   someone else's photo. Landscape-ish photos at least 600 px wide; credited with the photographer and licence. */
+async function openversePhotos(q) {
+  const words = distinctive(q); if (words.length < 2 && !(words[0]?.length >= 8)) return [];
+  const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12&mature=false`, { headers: UA });
+  if (!r.ok) return [];
+  const j = await r.json(), esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const whole = (t, w) => new RegExp(`(^|[^a-z0-9à-ÿ])${esc(w)}($|[^a-z0-9à-ÿ])`, 'i').test(t);
+  return (j.results || []).filter(x => x.url && (x.width || 0) >= 600 && (x.width || 0) >= (x.height || 0) * 0.9 && words.every(w => whole(String(x.title || '').toLowerCase(), w)))
+    .slice(0, 3).map(x => ({ src: x.url, title: String(x.title || q).slice(0, 120), desc: '', from: 'openverse', page: x.foreign_landing_url || '',
+      credit: `${x.creator ? String(x.creator).slice(0, 60) + ' · ' : ''}${x.source === 'flickr' ? 'Flickr' : 'Openverse'}${x.license ? ` (CC ${String(x.license).toUpperCase()})` : ''}` }));
 }
 async function wikipediaPhotos(q, near) {
   const words = distinctive(q); if (!words.length) return []; // "Lodge", "Beach walk": nothing to tell the place apart by

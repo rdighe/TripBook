@@ -32,7 +32,7 @@ export default function Reservation() {
           <View style={[st.badge, { backgroundColor: tone[0] }]}><Icon name={core.RES_KINDS[r.kind]?.[1] || 'ticket.fill'} size={26} color={tone[1]} /></View>
           <Text style={[type.l, { color: c.ink, flex: 1 }]} selectable>{r.title}</Text>
         </View>
-        {r.kind !== 'flight' ? <PhotoPicker tripId={id} me={me} name={core.photoName(T, { title: r.title, place: r.place })} near={r.lat != null ? { lat: r.lat, lng: r.lng } : null} canEdit={canEdit}
+        {r.kind !== 'flight' ? <PhotoPicker tripId={id} me={me} name={core.resPhotoSubject(T, r)!.name} near={core.resPhotoSubject(T, r)!.near} canEdit={canEdit}
           onPick={(k, pick) => t.edit(E => core.setPhotoPick(E, me, k, r.title, pick))} /> : null}
         {r.flag ? <Text style={{ color: c.amber, fontWeight: '700', marginBottom: 14, marginHorizontal: 4 }}>{r.flag}</Text> : null}
         <Group>

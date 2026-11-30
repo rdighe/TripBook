@@ -170,8 +170,8 @@ function Wallet({ t }: { t: TripT }) {
       <View style={{ paddingHorizontal: 14, gap: 14 }}>
         {!all.length ? <Empty text={canEdit ? 'Flights, stays, cars and reservations go here. Add one, or import a confirmation from the + menu.' : 'No bookings yet.'} /> : null}
         {flights.length ? <Stack label="Flights" items={flights} height={FLIGHT_H} render={(x, onPress) => <FlightTicket r={x.r} f={x.f} onPress={onPress} />} onOpen={x => nav.openRes(id, x.r.id)} /> : null}
-        {stays.length ? <Stack label="Stays" items={stays} height={STAY_H} render={(r, onPress) => <StayCard r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
-        {rest.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{rest.map((r: any) => <Stub key={r.id} r={r} onPress={() => nav.openRes(id, r.id)} />)}</View> : null}
+        {stays.length ? <Stack label="Stays" items={stays} height={STAY_H} render={(r, onPress) => <StayCard T={T} r={r} onPress={onPress} />} onOpen={r => nav.openRes(id, r.id)} /> : null}
+        {rest.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{rest.map((r: any) => <Stub key={r.id} T={T} r={r} onPress={() => nav.openRes(id, r.id)} />)}</View> : null}
       </View>
     </>
   );
@@ -222,11 +222,14 @@ function FlightTicket({ r, f, onPress }: { r: any; f: any; onPress: () => void }
     </Pressable>
   );
 }
-function StayCard({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), { inn, out } = core.stayInfo(r), day = (x: any) => (
+/** A booking's photo (as chosen on the trip), the same one its booking sheet shows; undefined while looking, null if none. */
+const useResPhoto = (T: any, r: any) => { const s = core.resPhotoSubject(T, r); return usePhoto(s?.name || null, s?.near || null); };
+function StayCard({ T, r, onPress }: { T: any; r: any; onPress: () => void }) {
+  const c = useColors(), ph = useResPhoto(T, r), { inn, out } = core.stayInfo(r), day = (x: any) => (
     <View style={{ alignItems: 'center', minWidth: 34 }}><Text style={st.stayDay}>{x.day || '–'}</Text><Text style={[caps, { color: 'rgba(255,255,255,.8)', fontSize: 10 }]}>{x.mon}</Text></View>);
   return (
     <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.key, { height: STAY_H, backgroundColor: c.purple, opacity: pressed ? 0.92 : 1 }]}>
+      {ph ? <Photo src={core.bigger(ph.src, 250)} style={{ width: 64, height: 64 }} radius={14} /> : null}
       <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
         <Text style={[caps, { color: 'rgba(255,255,255,.75)' }]}>STAY</Text>
         <Text style={{ color: '#fff', fontSize: 19, fontWeight: '800', marginTop: 3 }} numberOfLines={1}>{r.title}</Text>
@@ -239,10 +242,11 @@ function StayCard({ r, onPress }: { r: any; onPress: () => void }) {
     </Pressable>
   );
 }
-function Stub({ r, onPress }: { r: any; onPress: () => void }) {
-  const c = useColors(), col = ({ car: '#2b8a3e', transfer: '#0b7285', activity: c.coral, food: c.coral } as any)[r.kind] || c.ink2, w = core.firstWhen(r.when || r.checkin);
+function Stub({ T, r, onPress }: { T: any; r: any; onPress: () => void }) {
+  const ph = useResPhoto(T, r), c = useColors(), col = ({ car: '#2b8a3e', transfer: '#0b7285', activity: c.coral, food: c.coral } as any)[r.kind] || c.ink2, w = core.firstWhen(r.when || r.checkin);
   return (
-    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.stub2, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }]}>
+    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [st.stub2, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }, ph ? { paddingTop: 0, overflow: 'hidden' } : null]}>
+      {ph ? <Photo src={core.bigger(ph.src, 500)} style={{ height: 84, marginHorizontal: -14, marginBottom: 10 }} radius={0} /> : null}
       <Text style={[caps, { color: col, letterSpacing: 1 }]} numberOfLines={1}>{(core.RES_KINDS[r.kind]?.[2] || 'Booking').toUpperCase()}{w.date ? ' · ' + w.date.replace(/^\w{3} /, '') : ''}</Text>
       <Text style={{ fontSize: 15, fontWeight: '700', color: c.ink, marginTop: 3 }} numberOfLines={2}>{r.title}</Text>
       {r.conf ? <Text style={{ fontFamily: 'Menlo', fontSize: 12, color: c.ink2, marginTop: 3 }} numberOfLines={1}>{r.conf}</Text> : null}
