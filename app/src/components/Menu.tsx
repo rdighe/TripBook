@@ -2,8 +2,14 @@
 // current one, red for destructive ones, and Cancel. Used everywhere the app used to show a plain iOS action sheet.
 // showMenu() opens it from anywhere; <MenuHost /> (in the root layout) draws it. A choice runs once the sheet has
 // closed, so it can open another sheet, a prompt or a screen.
+//
+// It is drawn in a FullWindowOverlay (above everything, sheets included), not a React Native <Modal>: a Modal is a
+// screen iOS has to present from the app's root, and while a sheet such as Add reservation is already presented there
+// iOS refuses, so the menu never appeared (dropdowns did nothing) and the Modal, still "open", came back as an invisible
+// layer over the app after leaving and returning, which froze it.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { FullWindowOverlay } from 'react-native-screens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getThemePref, setThemePref, THEME_LABEL, useColors, useDark } from '../lib/theme';
 import { Text } from './Text';
@@ -27,13 +33,15 @@ export function MenuHost() {
   }, [y, fade]);
   const close = (then?: () => void, chose = false) => {
     after.current = chose ? then || null : menu?.onCancel || null;
-    Animated.parallel([Animated.timing(y, { toValue: 600, duration: 200, useNativeDriver: true }), Animated.timing(fade, { toValue: 0, duration: 180, useNativeDriver: true })]).start(() => setVisible(false));
+    Animated.parallel([Animated.timing(y, { toValue: 600, duration: 200, useNativeDriver: true }), Animated.timing(fade, { toValue: 0, duration: 180, useNativeDriver: true })]).start(() => { setVisible(false); done(); });
   };
   const done = () => { const f = after.current; after.current = null; setMenu(null); if (f) setTimeout(f, 30); };
   const items = (menu?.items || []).filter(Boolean) as MenuItem[];
 
+  if (!visible) return null;
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={() => close()} onDismiss={done} statusBarTranslucent>
+    <FullWindowOverlay>
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim, opacity: fade }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => close()} accessibilityLabel="Close the menu" />
       </Animated.View>
@@ -68,7 +76,8 @@ export function MenuHost() {
           </Pressable>
         </ScrollView>
       </Animated.View>
-    </Modal>
+    </View>
+    </FullWindowOverlay>
   );
 }
 function groups(items: MenuItem[]) {
