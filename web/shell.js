@@ -73,9 +73,11 @@ function routeSketch(points, color, w = 300, h = 132, pad = 18) {
     `<circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="${r + 2}" fill="var(--surface)" stroke="${color}" stroke-width="${sw}"/></svg>`;
 }
 
-/* Place photos from Wikipedia (free, credited). A match must share a real word with the place's name and, when both have coordinates,
-   sit within 50 km of it; results are cached on the device, misses included. */
-const PHOTOS = LSJ.get('tb:photos2', {});
+/* Place photos, found by the TripBook server (/api/place-photo: Wikipedia, then Wikimedia Commons photos taken nearby that
+   name the place, then Google Places), so a place you add gets a photo by default when there is one anywhere. Results are
+   cached on the device; a place with no photo is asked about again after a day (MISS_AT), in case one turns up. */
+const PHOTOS = LSJ.get('tb:photos3', {}), MISS_AT = LSJ.get('tb:photos3-miss', {});
+for (const k of Object.keys(PHOTOS)) if (PHOTOS[k] === null && Date.now() - (MISS_AT[k] || 0) > 864e5) { delete PHOTOS[k]; delete MISS_AT[k]; }
 const photoQ = []; let photoBusy = 0;
 const photoKey = (name, near) => `${name.toLowerCase()}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`;
 function wikiPhoto(name, near, size = 400) {
@@ -86,22 +88,17 @@ function pumpPhotos() {
   while (photoBusy < 3 && photoQ.length && navigator.onLine) {
     const job = photoQ.shift(); photoBusy++;
     if (job.k in PHOTOS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
-    fetch(`${API}/api/photo?q=${encodeURIComponent(job.name)}&size=${job.size}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
-      const pages = j.pages || [];
-      const words = job.name.toLowerCase().split(/[^a-z0-9à-ÿ]+/).filter(w => w.length > 3 && !['hotel', 'house', 'villa', 'guest', 'international', 'airport', 'national', 'the'].includes(w));
-      const ok = pg => {
-        if (!pg.src) return false;
-        if (!words.some(w => pg.title.toLowerCase().includes(w))) return false;
-        if (job.near && pg.lat != null) { const R = 6371, t = Math.PI / 180, x = Math.sin((pg.lat - job.near.lat) * t / 2) ** 2 + Math.cos(pg.lat * t) * Math.cos(job.near.lat * t) * Math.sin((pg.lng - job.near.lng) * t / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)) < 50; }
-        return true;
-      };
-      const pg = pages.find(ok);
-      PHOTOS[job.k] = pg ? { src: pg.src, title: pg.title, desc: pg.desc } : null;
-      LSJ.set('tb:photos2', PHOTOS); job.res(PHOTOS[job.k]);
+    fetch(`${API}/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
+      const p = j.photo || (j.photos || [])[0];
+      PHOTOS[job.k] = p?.src ? { src: p.src, title: p.title || '', desc: p.desc || '', credit: p.credit || '', page: p.page || '' } : null;
+      if (PHOTOS[job.k] === null) { MISS_AT[job.k] = Date.now(); LSJ.set('tb:photos3-miss', MISS_AT); }
+      LSJ.set('tb:photos3', PHOTOS); job.res(PHOTOS[job.k]);
     }).catch(() => job.res(null)).finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
 }
-const bigger = (src, w) => src ? src.replace(/\/(\d+)px-/, `/${w}px-`) : src;
+/* A Wikimedia photo at another width. Wikimedia only serves its standard widths (any other is an error), so round up to one. */
+const WIKI_WIDTHS = [60, 120, 250, 330, 500, 960, 1280, 1920];
+const bigger = (src, w) => src && /\/\d+px-/.test(src) ? src.replace(/\/(\d+)px-/, `/${WIKI_WIDTHS.find(x => x >= w) || 1920}px-`) : src;
 
 /* Sheets: iOS-style bottom sheets with a grabber, Cancel/Done slots, swipe-free close by tapping the scrim. */
 function openSheet({ title = '', left = 'Close', right = '', body = '', onRight, onClose, mount }) {
@@ -149,6 +146,130 @@ function askSheet(title, { text = '', value = '', placeholder = '', inputmode = 
         if (readonly) setTimeout(() => { input.focus(); input.select(); }, 80);
       } });
   });
+}
+
+/* Dropdowns, dates and times in the iPhone app: in-page pickers, never the system's. A <select>, date or time field
+   in a web page hands its picker to iOS, which the web view inside the app has to present; when that fails the field
+   does nothing, and the page can stay stuck after leaving and coming back to the app (seen in Add reservation). So in
+   the app every such field gets a button that opens a picker drawn by the page (a list for a dropdown, a month for a
+   date, hours then minutes for a time). The field itself stays in the form, hidden, holding the value: forms, FormData
+   and code that reads or sets .value work as before, and setting .value from code updates the button too.
+   The website keeps the browser's own pickers. */
+const PICKERS = NATIVE;
+const PICK_SEL = 'select, input[type="date"], input[type="time"]';
+function pickerTitle(el) {
+  const row = el.closest('.form-row, label'), t = row?.querySelector('span')?.textContent?.trim();
+  return t || el.getAttribute('aria-label') || (el.type === 'date' ? 'Date' : el.type === 'time' ? 'Time' : 'Choose');
+}
+function pickerText(el) {
+  if (el.tagName === 'SELECT') { const o = el.options[el.selectedIndex]; return o ? o.text : 'Choose'; }
+  if (!el.value) return el.required ? 'Choose' : 'None';
+  if (el.type === 'date') { const d = new Date(el.value + 'T12:00:00'); return isNaN(d) ? el.value : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); }
+  return el.value.slice(0, 5);
+}
+function enhancePickers(root) {
+  if (!PICKERS || !root?.querySelectorAll) return;
+  const list = root.matches?.(PICK_SEL) ? [root] : [...root.querySelectorAll(PICK_SEL)];
+  for (const el of list) {
+    if (el.dataset.picker) continue;
+    el.dataset.picker = '1'; el.classList.add('picker-src'); el.tabIndex = -1; el.setAttribute('aria-hidden', 'true');
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'field picker';
+    btn.setAttribute('aria-haspopup', 'dialog');
+    el.after(btn);
+    const sync = () => { btn.textContent = pickerText(el); btn.disabled = el.disabled; btn.classList.toggle('empty', el.tagName !== 'SELECT' && !el.value); btn.setAttribute('aria-label', `${pickerTitle(el)}: ${btn.textContent}`); };
+    el.__pickerSync = sync; sync();
+    el.addEventListener('change', sync); el.addEventListener('input', sync);
+    btn.addEventListener('click', async e => {
+      e.preventDefault(); e.stopPropagation();
+      if (el.disabled) return;
+      const v = el.tagName === 'SELECT' ? await pickOption(el) : el.type === 'date' ? await pickDate(el) : await pickTime(el);
+      if (v === undefined || v === el.value) return;
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+}
+/* A dropdown: its options as a list. Resolves with the chosen value, or undefined. */
+function pickOption(el) {
+  return new Promise(res => {
+    let out;
+    const opts = [...el.options].filter(o => !o.disabled && !o.hidden);
+    openSheet({ title: pickerTitle(el), left: 'Cancel', onClose: () => res(out),
+      body: `<div class="menu-list">${opts.map((o, i) => `<button type="button" class="menu-item" data-pick-i="${i}">${o.value === el.value ? ic('check') : '<svg class="ic"></svg>'}<span>${esc(o.text)}</span></button>`).join('')}</div>`,
+      mount: api => api.el.addEventListener('click', e => { const b = e.target.closest('[data-pick-i]'); if (!b) return; e.stopPropagation(); out = opts[+b.dataset.pickI].value; api.close(); }) });
+  });
+}
+/* A date: a month to tap a day in, within the field's min and max. "" clears an optional date. */
+function pickDate(el) {
+  return new Promise(res => {
+    let out;
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const start = new Date((el.value || el.min || iso(new Date())) + 'T12:00:00');
+    let y = start.getFullYear(), m = start.getMonth();
+    const draw = api => {
+      const first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
+      const cells = Array.from({ length: lead }, () => '<span></span>').concat(Array.from({ length: days }, (_, i) => {
+        const v = iso(new Date(y, m, i + 1)), off = (el.min && v < el.min) || (el.max && v > el.max);
+        return `<button type="button" data-pick-d="${v}" class="${v === el.value ? 'sel' : ''}${v === iso(new Date()) ? ' today' : ''}" ${off ? 'disabled' : ''}>${i + 1}</button>`;
+      }));
+      api.set(`<div class="cal-head"><button type="button" class="btn sm" data-pick-m="-1" aria-label="Previous month">${ic('chev-l', 'sm')}</button>
+        <b>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</b>
+        <button type="button" class="btn sm" data-pick-m="1" aria-label="Next month">${ic('chev-r', 'sm')}</button></div>
+        <div class="cal-grid cal-dow">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
+        <div class="cal-grid">${cells.join('')}</div>
+        ${el.required ? '' : '<button type="button" class="btn wide" data-pick-clear style="margin-top:14px">No date</button>'}`);
+    };
+    openSheet({ title: pickerTitle(el), left: 'Cancel', onClose: () => res(out),
+      mount: api => {
+        draw(api);
+        api.el.addEventListener('click', e => {
+          const mv = e.target.closest('[data-pick-m]'), d = e.target.closest('[data-pick-d]');
+          if (mv) { e.stopPropagation(); m += +mv.dataset.pickM; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } return draw(api); }
+          if (d && !d.disabled) { e.stopPropagation(); out = d.dataset.pickD; return api.close(); }
+          if (e.target.closest('[data-pick-clear]')) { e.stopPropagation(); out = ''; api.close(); }
+        });
+      } });
+  });
+}
+/* A time: the hour, then the minutes (every 5). "" clears an optional time. */
+function pickTime(el) {
+  return new Promise(res => {
+    let out, hour = null;
+    const [h0, m0] = el.value ? el.value.split(':').map(Number) : [-1, -1];
+    const draw = api => api.set(hour == null
+      ? `<p class="t-sub" style="margin:0 2px 10px">Hour</p><div class="cal-grid time-grid">${Array.from({ length: 24 }, (_, h) => `<button type="button" data-pick-h="${h}" class="${h === h0 ? 'sel' : ''}">${String(h).padStart(2, '0')}</button>`).join('')}</div>
+         ${el.required ? '' : '<button type="button" class="btn wide" data-pick-clear style="margin-top:14px">No time</button>'}`
+      : `<p class="t-sub" style="margin:0 2px 10px">${String(hour).padStart(2, '0')}: minutes</p><div class="cal-grid time-grid">${Array.from({ length: 12 }, (_, i) => i * 5).map(mm => `<button type="button" data-pick-mm="${mm}" class="${hour === h0 && mm === m0 ? 'sel' : ''}">${String(hour).padStart(2, '0')}:${String(mm).padStart(2, '0')}</button>`).join('')}</div>
+         <button type="button" class="btn wide" data-pick-back style="margin-top:14px">${ic('chev-l', 'sm')}Another hour</button>`);
+    openSheet({ title: pickerTitle(el), left: 'Cancel', onClose: () => res(out),
+      mount: api => {
+        draw(api);
+        api.el.addEventListener('click', e => {
+          const h = e.target.closest('[data-pick-h]'), mm = e.target.closest('[data-pick-mm]');
+          if (h) { e.stopPropagation(); hour = +h.dataset.pickH; return draw(api); }
+          if (mm) { e.stopPropagation(); out = `${String(hour).padStart(2, '0')}:${String(+mm.dataset.pickMm).padStart(2, '0')}`; return api.close(); }
+          if (e.target.closest('[data-pick-back]')) { e.stopPropagation(); hour = null; return draw(api); }
+          if (e.target.closest('[data-pick-clear]')) { e.stopPropagation(); out = ''; api.close(); }
+        });
+      } });
+  });
+}
+if (PICKERS) {
+  // Setting .value (or .selectedIndex) from code, as forms that fill themselves in do, updates the button too.
+  for (const [P, props] of [[HTMLSelectElement.prototype, ['value', 'selectedIndex']], [HTMLInputElement.prototype, ['value']]]) {
+    for (const prop of props) {
+      const d = Object.getOwnPropertyDescriptor(P, prop); if (!d?.set) continue;
+      Object.defineProperty(P, prop, { ...d, set(v) { d.set.call(this, v); this.__pickerSync?.(); } });
+    }
+  }
+  // Every field a sheet or view adds is enhanced as it appears; a disabled field's button is disabled too.
+  new MutationObserver(muts => {
+    for (const mu of muts) {
+      if (mu.type === 'attributes') { mu.target.__pickerSync?.(); continue; }
+      mu.addedNodes.forEach(n => { if (n.nodeType === 1) enhancePickers(n); });
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  if (document.body) enhancePickers(document.body); else addEventListener('DOMContentLoaded', () => enhancePickers(document.body));
 }
 
 /* ---------- session & API ---------- */

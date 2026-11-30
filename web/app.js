@@ -127,12 +127,14 @@ function coverCandidates() {
   E.places.forEach(p => { if (!seen.has(p.name) && p.lat != null) { seen.add(p.name); out.push({ name: p.name, near: p }); } });
   return out.slice(0, 24);
 }
+/* Covers must be Wikimedia photos (the server keeps only those); place photos can also come from Google Places. */
+const wikiSrc = r => !!r && /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(r.src || '');
 async function autoCover() {
   if (TRIP.cover || !CAN_EDIT || store.get('coverTried', false) || !navigator.onLine) return;
   store.set('coverTried', true);
   for (const c of coverCandidates().slice(0, 10)) {
     const r = await wikiPhoto(c.name, c.near);
-    if (r) return setCover({ url: bigger(r.src, 1280), credit: r.title, page: `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}` }, true);
+    if (wikiSrc(r)) return setCover({ url: bigger(r.src, 1280), credit: r.title, page: `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}` }, true);
   }
 }
 async function setCover(cover, quiet) {
@@ -144,7 +146,7 @@ function coverSheet() {
   openSheet({ title: 'Cover photo', body: `<p class="t-sub muted" style="margin:0 0 14px">Photos of places on this trip, from Wikipedia.</p>
     <div id="coverGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">${cands.map((c, i) => `<button data-ci="${i}" style="aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:var(--pill)" aria-label="${esc(c.name)}"></button>`).join('')}</div>`,
     mount: api => {
-      cands.forEach((c, i) => wikiPhoto(c.name, c.near).then(r => { const b = api.el.querySelector(`[data-ci="${i}"]`); if (!b) return; if (!r) return b.remove(); b.innerHTML = `<img src="${esc(r.src)}" alt="" style="width:100%;height:100%;object-fit:cover">`; b.dataset.src = r.src; b.dataset.title = r.title; }));
+      cands.forEach((c, i) => wikiPhoto(c.name, c.near).then(r => { const b = api.el.querySelector(`[data-ci="${i}"]`); if (!b) return; if (!wikiSrc(r)) return b.remove(); b.innerHTML = `<img src="${esc(r.src)}" alt="" style="width:100%;height:100%;object-fit:cover">`; b.dataset.src = r.src; b.dataset.title = r.title; }));
       api.el.addEventListener('click', e => { const b = e.target.closest('[data-ci]'); if (!b?.dataset.src) return; api.close(); setCover({ url: bigger(b.dataset.src, 1280), credit: b.dataset.title, page: `https://en.wikipedia.org/wiki/${encodeURIComponent(b.dataset.title.replace(/ /g, '_'))}` }); });
     } });
 }

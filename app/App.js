@@ -21,7 +21,10 @@ const BASE_URL = 'https://tripbook.rohandighe1.workers.dev/';
 const API = BASE_URL.replace(/\/$/, '');
 const AUTH_RETURN = 'tripbook://auth';
 const LOCK_AFTER_MS = 5 * 60 * 1000; // ask for Face ID again after five minutes in the background
-const PING_TIMEOUT_MS = 2000; // a live page answers a ping at once; no answer means its web process is gone
+const PING_TIMEOUT_MS = 3000; // a live page answers within a frame; no answer means its web process is gone or its frames have stopped
+// While the app is open the page is also checked every 10 s, not only on coming back, so a page that locks up while in
+// use (or a moment after returning) is reloaded; it gets longer to answer then, so a busy moment doesn't count.
+const WATCHDOG_EVERY_MS = 10000, WATCHDOG_TIMEOUT_MS = 8000;
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 Notifications.setNotificationHandler({
@@ -100,12 +103,17 @@ export default function App() {
     setWebKey(k => k + 1);
   }, []);
   // Back in the app: ask the page to answer. A dead or emptied page can't, so remount it.
-  const checkAlive = useCallback(() => {
+  const checkAlive = useCallback((timeoutMs = PING_TIMEOUT_MS) => {
     if (!pageReady.current || ping.current) return;
     const id = String(Date.now());
-    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, PING_TIMEOUT_MS) };
-    web.current?.injectJavaScript(`window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); true;`);
+    ping.current = { id, timer: setTimeout(() => { ping.current = null; if (AppState.currentState === 'active') remount(); }, timeoutMs) };
+    // Answered from an animation frame: a page whose frames have stopped (frozen) can't answer, and is reloaded.
+    web.current?.injectJavaScript(`requestAnimationFrame(function () { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'nativePong', id: ${JSON.stringify(id)}, alive: !!(document.body && document.body.childElementCount) })); }); true;`);
   }, [remount]);
+  useEffect(() => {
+    const t = setInterval(() => { if (AppState.currentState === 'active' && !authing.current) checkAlive(WATCHDOG_TIMEOUT_MS); }, WATCHDOG_EVERY_MS);
+    return () => clearInterval(t);
+  }, [checkAlive]);
 
   // One Face ID prompt at a time. The prompt itself sends the app to "inactive" and back to "active", so the
   // background timer is cleared before asking; otherwise coming back from the prompt would ask again, in a loop.
