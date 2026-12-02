@@ -2,8 +2,13 @@
 //   - serves the TripBook website (files in the SITE KV namespace, uploaded by tools/deploy-web.mjs),
 //   - signs people in with Google or Apple (auth.js),
 //   - stores trips, tripmates, invites and each device's changes (api.js, D1),
-//   - keeps the original password-trip sync working (legacy.js) until that page is retired.
+//   - keeps the original password-trip sync working (legacy.js) until that page is retired,
+//   - lets people connect their AI agents (MCP clients) to TripBook and FlightView: an OAuth 2.1 authorization server
+//     (@cloudflare/workers-oauth-provider, pages in mcp/oauth.js) and the MCP endpoint at /mcp (mcp/server.js).
+import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { legacySync, cors } from './legacy.js';
+import { oauthRoutes, SCOPES } from './mcp/oauth.js';
+import { mcpHandler } from './mcp/server.js';
 import { googleStart, googleCallback, appleSignIn, reviewSignIn } from './auth.js';
 import { handleApi } from './api.js';
 
@@ -38,7 +43,7 @@ function withCors(res, origin) {
   const r = new Response(res.body, res); for (const [k, v] of Object.entries(apiCors(origin))) r.headers.set(k, v); return r;
 }
 
-export default {
+const site = {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
@@ -59,6 +64,7 @@ async function route(req, env, url) {
       if (url.pathname === '/api/auth/google/callback') return googleCallback(req, env, url);
       if (url.pathname === '/api/auth/apple' && req.method === 'POST') return appleSignIn(req, env);
       if (url.pathname === '/api/auth/review' && req.method === 'POST') return reviewSignIn(req, env);
+      if (url.pathname === '/authorize' || url.pathname.startsWith('/oauth/')) { const r = await oauthRoutes(req, env, url); if (r) return r; }
       if (url.pathname.startsWith('/api/')) return handleApi(req, env, url);
       return serveStatic(req, env, url);
     } catch (e) {
@@ -67,3 +73,30 @@ async function route(req, env, url) {
     }
   }
 }
+
+/* The Worker: the OAuth provider in front of the site. It answers the OAuth endpoints itself (discovery metadata under
+   /.well-known/, client registration, token and revocation under /oauth/), checks the access token on /mcp before
+   mcpHandler sees the request (ctx.props.userId, ctx.auth.scope), and hands everything else, /authorize included, to
+   the site above. Built on first use because the MCP resource's address comes from MCP_ORIGIN (the deployed site, or
+   http://127.0.0.1:8787 under wrangler dev). Grants last 90 days from their last use (refresh tokens slide). */
+let provider = null;
+export default {
+  fetch(req, env, ctx) {
+    if (!env.OAUTH_KV || !env.MCP_ORIGIN) return site.fetch(req, env, ctx); // not set up: just the site
+    provider ||= new OAuthProvider({
+      apiRoute: '/mcp',
+      apiHandler: mcpHandler,
+      defaultHandler: site,
+      authorizeEndpoint: '/authorize',
+      tokenEndpoint: '/oauth/token',
+      clientRegistrationEndpoint: '/oauth/register',
+      clientIdMetadataDocumentEnabled: true,
+      scopesSupported: [...Object.keys(SCOPES), 'offline_access'],
+      requiredScopes: ['trips:read'],
+      resourceMetadata: { resource: `${env.MCP_ORIGIN}/mcp`, authorization_servers: [env.MCP_ORIGIN], resource_name: 'TripBook and FlightView' },
+      accessTokenTTL: 3600,
+      refreshTokenIdleTTL: 90 * 86400,
+    });
+    return provider.fetch(req, env, ctx);
+  }
+};

@@ -53,6 +53,34 @@ wrangler d1 execute trip-sync --remote --file schema.sql   # creates tb_rate; ev
 Deploy FlightView's server first (so it accepts account deletion from waitlisted people), then this one. Until the
 column exists, sign-in keeps working but "Sign out everywhere" fails; until `tb_rate` exists, nothing is rate-limited.
 
+## Connecting AI agents (MCP)
+
+People can connect an AI app (Claude, ChatGPT, or anything that speaks MCP) to TripBook and FlightView with one address,
+`https://tripbook.rohandighe1.workers.dev/mcp`, shown under **Connected AI agents** in the account menu (website and
+iPhone app). The app reads trips and flights and, if allowed, adds to them: bookings from confirmation emails, plans,
+places, expenses, to-dos, flights.
+
+- **Sign-in** (`server/mcp/oauth.js`): OAuth 2.1 via `@cloudflare/workers-oauth-provider` (pinned 1.2.4), wrapped around the
+  Worker in `server/worker.js`. Apps register themselves (dynamic registration, or a Client ID Metadata Document) and
+  get a consent page (which app, where access goes, **Read** always, **Add** ticked by default), then the person signs
+  in with their TripBook session or Google. Scopes `trips:read` and `trips:write`. Access tokens last an hour; a
+  connection lasts 90 days from its last use. Waitlisted and declined accounts can't connect.
+- **Tools** (`server/mcp/tools.js`, endpoint `server/mcp/server.js`, MCP Streamable HTTP, JSON responses, stateless):
+  `list_trips`, `get_trip`, `list_flights`; with Add: `create_trip`, `add_reservation`, `add_stop`, `add_place`,
+  `add_expense`, `add_todo`, `add_flight`, `import_flights_from_text`. Agents only add: nothing they can call changes or
+  deletes. An agent writes to a trip as its own device (`tb_states` row `mcp-…`, using `app/src/core/trip.js` like the
+  apps), signed "<name>'s agent (<app>)", so it shows as added by the agent in the itinerary, wallet and activity, and can
+  be deleted like any tripmate's addition. Duplicates (same confirmation, or same name on the same day) are reported,
+  not added. Editors and owners only; 300 additions an hour per connection. FlightView is reached through the
+  `FLIGHTVIEW` binding with a five-minute session.
+- **Managing**: `GET /api/me/agents`, `DELETE /api/me/agents/:id`; "Sign out everywhere" and account deletion disconnect
+  every agent.
+
+**Before the first deploy** (once): `cd server && wrangler kv namespace create OAUTH_KV`, put the id it prints in
+`wrangler.toml` (replacing `REPLACE_WITH_OAUTH_KV_NAMESPACE_ID`), then `npm run deploy:server`. The Worker also gains the
+`global_fetch_strictly_public` compatibility flag (outbound fetches reach only the public internet). Local testing:
+`MCP_ORIGIN="http://127.0.0.1:8787"` in `server/.dev.vars`.
+
 ## Common tasks
 
 Plaintext `trip.json` and `docs-src/` are git-ignored. **Never commit them.**

@@ -2,7 +2,9 @@
 //
 //   GET    /api/me                         -> {user}
 //   DELETE /api/me                         delete the account (see deleteAccount)
-//   POST   /api/me/signout-all             sign out every device (tokens issued before now stop working)
+//   POST   /api/me/signout-all             sign out every device (tokens issued before now stop working), and disconnect agents
+//   GET    /api/me/agents                  -> {agents: [{id, name, canAdd, connected}], url}   AI agents connected over MCP
+//   DELETE /api/me/agents/:grantId         disconnect one
 //   GET    /api/trips                      -> {trips: [{id, title, start, end, role, members}]}
 //   POST   /api/trips {title, start, end}  -> {id}            create a trip (you are its owner)
 //   GET    /api/trips/:id                  -> {trip, role, members}
@@ -94,6 +96,17 @@ async function deleteFlightViewData(env, req) {
   return false;
 }
 
+/* AI agents connected over MCP (mcp/, worker.js): their OAuth grants, newest first. */
+async function connectedAgents(env, userId) {
+  const out = []; let cursor;
+  do { const r = await env.OAUTH_PROVIDER.listUserGrants(String(userId), { cursor }); out.push(...r.items); cursor = r.cursor; } while (cursor && out.length < 200);
+  return out.sort((a, b) => b.createdAt - a.createdAt).map(g => ({ id: g.id, name: g.metadata?.clientName || 'An AI agent', canAdd: (g.scope || []).includes('trips:write'), connected: g.createdAt * 1000 }));
+}
+async function disconnectAgents(env, userId) {
+  if (!env.OAUTH_PROVIDER) return;
+  for (const a of await connectedAgents(env, userId)) await env.OAUTH_PROVIDER.revokeGrant(a.id, String(userId)).catch(e => console.error('revoke agent', e.message));
+}
+
 export async function deleteAccount(env, userId) {
   const { results } = await env.DB.prepare(`SELECT m.trip_id, m.role,
       (SELECT o.user_id FROM tb_members o WHERE o.trip_id = m.trip_id AND o.user_id <> ?1 ORDER BY o.role = 'editor' DESC, o.joined LIMIT 1) AS heir
@@ -117,13 +130,23 @@ export async function handleApi(req, env, url) {
   const body = async () => { try { return await req.json(); } catch { return {}; } };
 
   if (path[0] === 'me') {
+    if (path[1] === 'agents') {
+      if (!env.OAUTH_PROVIDER) return M === 'GET' ? json({ agents: [], url: null }) : err(404, 'Not found');
+      if (M === 'GET' && !path[2]) return json({ agents: await connectedAgents(env, me.userId), url: env.MCP_ORIGIN ? `${env.MCP_ORIGIN}/mcp` : null });
+      if (M === 'DELETE' && path[2]) {
+        const mine = (await connectedAgents(env, me.userId)).some(a => a.id === path[2]); if (!mine) return err(404, 'No such connection');
+        await env.OAUTH_PROVIDER.revokeGrant(path[2], String(me.userId)); return json({ ok: true });
+      }
+      return err(405, 'Method not allowed');
+    }
     if (M === 'GET') return json({ user: { id: me.userId, email: me.email, name: me.name, status: me.status, admin: me.admin } });
     if (M === 'DELETE' && !path[1]) {
       if (!(await deleteFlightViewData(env, req))) return err(502, "Your FlightView flights couldn't be deleted, so nothing was deleted yet; try again in a moment");
-      await deleteAccount(env, me.userId); return json({ ok: true });
+      await disconnectAgents(env, me.userId); await deleteAccount(env, me.userId); return json({ ok: true });
     }
     if (M === 'POST' && path[1] === 'signout-all') {
       await env.DB.prepare('UPDATE users SET sessions_after = ? WHERE user_id = ?').bind(Math.floor(Date.now() / 1000) * 1000, me.userId).run();
+      await disconnectAgents(env, me.userId); // "everywhere" includes connected AI agents
       return json({ ok: true });
     }
   }

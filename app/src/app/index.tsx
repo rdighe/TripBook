@@ -44,6 +44,7 @@ export default function Trips() {
     { label: 'Go to FlightView', sub: 'Your flights, live', icon: 'airplane', color: '#D9472F', onPress: () => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/')) },
     { label: 'Appearance', sub: THEME_LABEL[getThemePref()], icon: 'circle.lefthalf.filled', color: c.purple, onPress: appearanceMenu },
     me?.admin ? { label: 'Members', sub: waiting ? `${waiting} waiting for approval` : 'Who can use TripBook and FlightView', icon: 'person.badge.key.fill', color: c.blue, onPress: () => router.push('/members') } : null,
+    { label: 'Connected AI agents', sub: 'Claude, ChatGPT or another AI app on your trips', icon: 'sparkles', color: c.coral, onPress: () => router.push('/agents') },
     { label: 'Join a trip with a link', icon: 'link', color: '#0b7285', onPress: () => Alert.prompt('Join a trip', 'Paste the invite link a tripmate sent you.', v => { const code = (v || '').trim().split('/').pop(); if (code && /^[a-f0-9]{8,40}$/.test(code)) router.push(`/join/${code}`); }) },
     { header: 'Account' },
     { label: 'Sign out', icon: 'rectangle.portrait.and.arrow.right', onPress: () => saveSession(null).then(() => router.replace('/signin')) },

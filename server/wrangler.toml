@@ -1,6 +1,9 @@
 name = "tripbook"
 main = "worker.js"
 compatibility_date = "2024-11-01"
+# global_fetch_strictly_public: outbound fetches reach only the public internet (needed by the OAuth provider to fetch AI
+# apps' Client ID Metadata Documents safely; everything else this Worker fetches is public anyway).
+compatibility_flags = ["global_fetch_strictly_public"]
 
 # Live sync data (shared with the original trip-sync worker).
 [[d1_databases]]
@@ -24,7 +27,15 @@ binding = "ADMIN_ALERTS"
 service = "flightview"
 entrypoint = "AdminAlerts"
 
+# Connected AI agents (mcp/): the OAuth provider's clients, grants and tokens (hashed). Create it once before deploying:
+#   wrangler kv namespace create OAUTH_KV    and put the id it prints here.
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "REPLACE_WITH_OAUTH_KV_NAMESPACE_ID"
+
 [vars]
+# The address agents connect to (MCP endpoint MCP_ORIGIN/mcp; also the OAuth issuer). wrangler dev overrides it in .dev.vars.
+MCP_ORIGIN = "https://tripbook.rohandighe1.workers.dev"
 # The waitlist (auth.js): new sign-ups wait until an admin approves them in TripBook (Members, on the trips screen).
 # Admins are these account ids (users.user_id); WAITLIST = "off" would let everyone straight in.
 ADMIN_USER_IDS = "1"

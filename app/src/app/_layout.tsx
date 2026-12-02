@@ -70,6 +70,7 @@ export default function RootLayout() {
           <Stack.Screen name="join/[code]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true }} />
           <Stack.Screen name="new-trip" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.55, 1], sheetGrabberVisible: true }} />
           <Stack.Screen name="members" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true }} />
+          <Stack.Screen name="agents" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true }} />
           <Stack.Screen name="viewer" options={{ presentation: 'pageSheet' }} />
         </Stack>
       )}

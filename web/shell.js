@@ -296,6 +296,28 @@ if (PICKERS) {
   if (document.body) enhancePickers(document.body); else addEventListener('DOMContentLoaded', () => enhancePickers(document.body));
 }
 
+/* AI agents connected to TripBook and FlightView over MCP (server/mcp/): how to connect one, and the ones connected. */
+function agentsSheet() {
+  const when = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  openSheet({ title: 'Connected AI agents', body: '<p class="muted">Loading…</p>', mount: async api => {
+    const draw = async () => {
+      let r; try { r = await apiFetch('/api/me/agents'); } catch (e) { return api.set(`<p class="muted">${esc(e.message)}</p>`); }
+      api.set(`<p class="t-sub" style="margin:0 2px 12px">Let an AI app (Claude, ChatGPT and others that connect to MCP servers) read your trips and flights, and add bookings and plans from your emails. In the app, add a custom connector with this address, then sign in and choose what it may do:</p>
+        ${r.url ? `<div style="display:flex;gap:8px;align-items:center;margin:0 0 16px"><input class="field" readonly value="${esc(r.url)}" style="flex:1"><button type="button" class="btn sm" data-agent-copy>Copy</button></div>` : '<p class="muted">Connecting agents isn’t set up on this server yet.</p>'}
+        <p class="t-foot muted" style="margin:0 2px 16px">An agent can add things but never change or delete them. What it adds shows as added by your agent, and you can delete it like anything else.</p>
+        ${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('sparkle')}<span>${esc(g.name)}<small>${g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn sm danger" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>`
+          : '<p class="muted" style="margin:0 2px">No agents connected.</p>'}`);
+    };
+    api.el.addEventListener('click', async e => {
+      const cp = e.target.closest('[data-agent-copy]'); if (cp) { e.stopPropagation(); const v = api.el.querySelector('input[readonly]').value; try { await navigator.clipboard.writeText(v); toast('Address copied'); } catch { askSheet('Copy this address', { value: v, readonly: true }); } return; }
+      const off = e.target.closest('[data-agent-off]'); if (!off) return; e.stopPropagation();
+      if (!(await confirmSheet(`Disconnect ${off.dataset.agentName}?`, 'It can no longer read or add to your trips and flights. What it added stays.', 'Disconnect', { danger: true }))) return;
+      try { await apiFetch(`/api/me/agents/${encodeURIComponent(off.dataset.agentOff)}`, { method: 'DELETE' }); toast('Disconnected'); draw(); } catch (err) { toast(err.message); }
+    });
+    draw();
+  } });
+}
+
 /* ---------- session & API ---------- */
 const session = () => LSJ.get('tb:session', null);
 function authHeader() { const s = session(); return s?.token ? 'Bearer ' + s.token : s?.dev ? 'Dev ' + s.dev : ''; }
@@ -404,9 +426,11 @@ async function showHome() {
         { label: 'Join a trip with a link', icon: 'people', value: 'join' },
         { label: 'Appearance', icon: 'layers', value: 'theme' },
         { label: 'Sign out', icon: 'signout', value: 'out' },
+        { label: 'Connected AI agents', icon: 'sparkle', value: 'agents', sub: 'Claude, ChatGPT or another AI app on your trips' },
         { label: 'Sign out everywhere', icon: 'signout', value: 'outall', sub: 'Every phone and browser, TripBook and FlightView' },
         { label: 'Delete account', icon: 'trash', value: 'del', danger: true, sub: 'Removes you and trips only you are on' }]);
       if (a === 'out') signOut();
+      if (a === 'agents') agentsSheet();
       if (a === 'outall') {
         if (!(await confirmSheet('Sign out everywhere?', 'Sign out of TripBook and FlightView on every phone and browser, including this one.', 'Sign out everywhere'))) return;
         try { await apiFetch('/api/me/signout-all', { method: 'POST' }); signOut(); } catch (err) { toast(err.message); }
