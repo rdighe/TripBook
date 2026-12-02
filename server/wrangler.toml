@@ -28,10 +28,10 @@ service = "flightview"
 entrypoint = "AdminAlerts"
 
 # Connected AI agents (mcp/): the OAuth provider's clients, grants and tokens (hashed). Create it once before deploying:
-#   wrangler kv namespace create OAUTH_KV    and put the id it prints here.
+#   (created with: wrangler kv namespace create OAUTH_KV)
 [[kv_namespaces]]
 binding = "OAUTH_KV"
-id = "REPLACE_WITH_OAUTH_KV_NAMESPACE_ID"
+id = "d0a86b4eb9424a45952d9cb66544e91f"
 
 [vars]
 # The address agents connect to (MCP endpoint MCP_ORIGIN/mcp; also the OAuth issuer). wrangler dev overrides it in .dev.vars.

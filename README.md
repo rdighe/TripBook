@@ -76,8 +76,7 @@ places, expenses, to-dos, flights.
 - **Managing**: `GET /api/me/agents`, `DELETE /api/me/agents/:id`; "Sign out everywhere" and account deletion disconnect
   every agent.
 
-**Before the first deploy** (once): `cd server && wrangler kv namespace create OAUTH_KV`, put the id it prints in
-`wrangler.toml` (replacing `REPLACE_WITH_OAUTH_KV_NAMESPACE_ID`), then `npm run deploy:server`. The Worker also gains the
+Connections are stored in the `OAUTH_KV` KV namespace (created December 2026; id in `wrangler.toml`). The Worker also has the
 `global_fetch_strictly_public` compatibility flag (outbound fetches reach only the public internet). Local testing:
 `MCP_ORIGIN="http://127.0.0.1:8787"` in `server/.dev.vars`.
 
