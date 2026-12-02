@@ -6,8 +6,10 @@ workers_dev = true
 routes = [{ pattern = "mcp.foodscape.blog", custom_domain = true }]
 compatibility_date = "2024-11-01"
 # global_fetch_strictly_public: outbound fetches reach only the public internet (needed by the OAuth provider to fetch AI
-# apps' Client ID Metadata Documents safely; everything else this Worker fetches is public anyway).
-compatibility_flags = ["global_fetch_strictly_public"]
+# apps' Client ID Metadata Documents safely; everything else this Worker fetches is public anyway). cache_option_enabled: the
+# provider fetches those documents with fetch's `cache` option, which this compatibility date doesn't otherwise allow
+# (without it every app that identifies itself by a metadata URL, Claude and ChatGPT among them, fails to verify).
+compatibility_flags = ["global_fetch_strictly_public", "cache_option_enabled"]
 
 # Live sync data (shared with the original trip-sync worker).
 [[d1_databases]]
