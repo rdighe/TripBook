@@ -56,8 +56,11 @@ column exists, sign-in keeps working but "Sign out everywhere" fails; until `tb_
 ## Connecting AI agents (MCP)
 
 People can connect an AI app (Claude, ChatGPT, or anything that speaks MCP) to TripBook and FlightView with one address,
-`https://tripbook.rohandighe1.workers.dev/mcp`, shown under **Connected AI agents** in the account menu (website and
-iPhone app). The app reads trips and flights and, if allowed, adds to them: bookings from confirmation emails, plans,
+`https://mcp.foodscape.blog/mcp`, shown under **Connected AI agents** in the account menu (website and iPhone app). It is
+a Cloudflare Custom Domain of this same Worker (`routes` in `wrangler.toml`); on it only the agent paths answer (MCP,
+OAuth, discovery, Google sign-in, which returns through foodscape.blog/travel/auth/), and the website and API stay on
+`tripbook.rohandighe1.workers.dev`, where the agent paths point to the new address. Local testing: run `wrangler dev`
+from a copy of `wrangler.toml` without the `routes` line (with it, wrangler dev rewrites every request to that host). The app reads trips and flights and, if allowed, adds to them: bookings from confirmation emails, plans,
 places, expenses, to-dos, flights.
 
 - **Sign-in** (`server/mcp/oauth.js`): OAuth 2.1 via `@cloudflare/workers-oauth-provider` (pinned 1.2.4), wrapped around the

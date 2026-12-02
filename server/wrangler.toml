@@ -1,5 +1,9 @@
 name = "tripbook"
 main = "worker.js"
+# The website and API stay on tripbook.rohandighe1.workers.dev (the apps use it); AI agents connect at mcp.foodscape.blog,
+# a Custom Domain on the foodscape.blog zone (Cloudflare creates its DNS record and certificate on deploy).
+workers_dev = true
+routes = [{ pattern = "mcp.foodscape.blog", custom_domain = true }]
 compatibility_date = "2024-11-01"
 # global_fetch_strictly_public: outbound fetches reach only the public internet (needed by the OAuth provider to fetch AI
 # apps' Client ID Metadata Documents safely; everything else this Worker fetches is public anyway).
@@ -35,7 +39,8 @@ id = "d0a86b4eb9424a45952d9cb66544e91f"
 
 [vars]
 # The address agents connect to (MCP endpoint MCP_ORIGIN/mcp; also the OAuth issuer). wrangler dev overrides it in .dev.vars.
-MCP_ORIGIN = "https://tripbook.rohandighe1.workers.dev"
+# Google sign-in from it returns through foodscape.blog/travel/auth/ (GOOGLE_RETURN_PAGES), already registered with Google.
+MCP_ORIGIN = "https://mcp.foodscape.blog"
 # The waitlist (auth.js): new sign-ups wait until an admin approves them in TripBook (Members, on the trips screen).
 # Admins are these account ids (users.user_id); WAITLIST = "off" would let everyone straight in.
 ADMIN_USER_IDS = "1"
@@ -48,7 +53,7 @@ ALLOWED_ORIGINS = "https://foodscape.blog,https://www.foodscape.blog,https://fli
 ALLOWED_RETURN_PREFIXES = "https://foodscape.blog/travel/,https://www.foodscape.blog/travel/,https://flightview.rohandighe1.workers.dev/"
 # Google sign-in from these sites (and the iOS apps, by scheme) returns through the site's own page, so Google's screen names that site.
 # Each page must be listed as an authorized redirect URI on the Google OAuth client.
-GOOGLE_RETURN_PAGES = "https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/,tripbook:=https://foodscape.blog/travel/auth/,flightview:=https://foodscape.blog/travel/auth/"
+GOOGLE_RETURN_PAGES = "https://mcp.foodscape.blog=https://foodscape.blog/travel/auth/,https://foodscape.blog=https://foodscape.blog/travel/auth/,https://www.foodscape.blog=https://foodscape.blog/travel/auth/,tripbook:=https://foodscape.blog/travel/auth/,flightview:=https://foodscape.blog/travel/auth/"
 # FlightView (rdighe/FlightView) signs in with TripBook accounts, so its app scheme and bundle ID are accepted too.
 APPLE_BUNDLE_IDS = "com.rohanatstanford.tripbook,com.rohanatstanford.flightview"
 # GOOGLE_CLIENT_ID is set here once created; GOOGLE_CLIENT_SECRET and AUTH_SESSION_SECRET are Worker secrets.

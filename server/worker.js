@@ -80,9 +80,18 @@ async function route(req, env, url) {
    the site above. Built on first use because the MCP resource's address comes from MCP_ORIGIN (the deployed site, or
    http://127.0.0.1:8787 under wrangler dev). Grants last 90 days from their last use (refresh tokens slide). */
 let provider = null;
+/* What agents use: the MCP endpoint, the OAuth pages and endpoints, their discovery metadata, and Google sign-in. */
+const agentPath = p => p === '/mcp' || p.startsWith('/mcp/') || p === '/authorize' || p.startsWith('/oauth/') || p.startsWith('/.well-known/oauth-') || p.startsWith('/api/auth/google/');
 export default {
   fetch(req, env, ctx) {
     if (!env.OAUTH_KV || !env.MCP_ORIGIN) return site.fetch(req, env, ctx); // not set up: just the site
+    // Agents connect at MCP_ORIGIN (https://mcp.foodscape.blog), its own host. There, only the agent paths answer and
+    // anything else goes to the travel apps; elsewhere (this Worker's workers.dev address, where the apps' website and
+    // API live) the agent paths say where they moved, and everything else is the site as before.
+    const url = new URL(req.url), onMcpHost = url.origin === env.MCP_ORIGIN;
+    if (onMcpHost && !agentPath(url.pathname) && url.pathname !== '/health') return Response.redirect('https://www.foodscape.blog/travel/', 302);
+    if (!onMcpHost && agentPath(url.pathname) && !url.pathname.startsWith('/api/auth/google/'))
+      return new Response(JSON.stringify({ error: `Connect AI agents at ${env.MCP_ORIGIN}/mcp` }), { status: 404, headers: { 'Content-Type': 'application/json' } });
     provider ||= new OAuthProvider({
       apiRoute: '/mcp',
       apiHandler: mcpHandler,
