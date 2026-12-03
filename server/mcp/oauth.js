@@ -50,7 +50,7 @@ function consentPage(d, handle) {
   <form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(handle)}">
     <label><input type="checkbox" checked disabled><span><b>Read</b><br><small>${esc(SCOPES['trips:read'])}.</small></span></label>
     <label><input type="checkbox" name="write" value="1" checked><span><b>Add</b><br><small>${esc(SCOPES['trips:write'])}. Everything it adds shows as added by your agent, and you can delete it.</small></span></label>
-    <p><small>You’ll sign in next. You can disconnect it any time under Connected AI agents in TripBook’s account menu.</small></p>
+    <p><small>You’ll sign in next. You can disconnect it any time under Connect your AI assistant in TripBook’s account menu.</small></p>
     <div class="row"><button class="no" name="decision" value="deny">Don’t allow</button><button class="yes" name="decision" value="approve">Continue</button></div>
   </form></div>`;
 }

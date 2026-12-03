@@ -16,6 +16,7 @@ import { kv } from '../lib/storage';
 import { getThemePref, THEME_LABEL, type, useColors } from '../lib/theme';
 import { appearanceMenu, showMenu } from '../components/Menu';
 import { SwipeDelete } from '../components/Swipe';
+import { AGENTS_INTRO } from '../lib/agents';
 
 type TripRow = { id: string; title: string; start: string; end: string; role: string; members: any[]; cover?: { url?: string }; route?: [number, number][] };
 
@@ -26,7 +27,11 @@ export default function Trips() {
   const [waiting, setWaiting] = useState(0), [refreshing, setRefreshing] = useState(false), [err, setErr] = useState('');
 
   const load = useCallback(async () => {
-    try { const r = await api<{ trips: TripRow[] }>('/api/trips'); setTrips(r.trips); kv.set('tb:c:trips', r.trips); setErr(''); }
+    try {
+      const r = await api<{ trips: TripRow[] }>('/api/trips'); setTrips(r.trips); kv.set('tb:c:trips', r.trips); setErr('');
+      // Once, the first time the app opens signed in: how to use TripBook from Claude or ChatGPT.
+      if (!kv.get(AGENTS_INTRO, false)) { kv.set(AGENTS_INTRO, true); setTimeout(() => router.push('/agents?intro=1'), 600); }
+    }
     catch (e: any) { if (!e.waitlist) setErr(e.message); if (!trips) setTrips([]); }
     try {
       const { user } = await api('/api/me'); setMe(user); kv.set('tb:c:me', user);
@@ -41,10 +46,10 @@ export default function Trips() {
   const past = (trips || []).filter(t => t.end < today).sort((a, b) => b.start.localeCompare(a.start));
 
   const account = () => showMenu({ title: session?.name || session?.email, message: me?.admin && waiting ? `${waiting} waiting for approval` : session?.name ? session?.email : undefined, items: [
+    { label: 'Connect your AI assistant', sub: 'Use your trips and flights from Claude or ChatGPT', icon: 'sparkles', color: c.coral, onPress: () => router.push('/agents') },
     { label: 'Go to FlightView', sub: 'Your flights, live', icon: 'airplane', color: '#D9472F', onPress: () => Linking.openURL('flightview://').catch(() => Linking.openURL('https://flightview.rohandighe1.workers.dev/')) },
     { label: 'Appearance', sub: THEME_LABEL[getThemePref()], icon: 'circle.lefthalf.filled', color: c.purple, onPress: appearanceMenu },
     me?.admin ? { label: 'Members', sub: waiting ? `${waiting} waiting for approval` : 'Who can use TripBook and FlightView', icon: 'person.badge.key.fill', color: c.blue, onPress: () => router.push('/members') } : null,
-    { label: 'Connected AI agents', sub: 'Claude, ChatGPT or another AI app on your trips', icon: 'sparkles', color: c.coral, onPress: () => router.push('/agents') },
     { label: 'Join a trip with a link', icon: 'link', color: '#0b7285', onPress: () => Alert.prompt('Join a trip', 'Paste the invite link a tripmate sent you.', v => { const code = (v || '').trim().split('/').pop(); if (code && /^[a-f0-9]{8,40}$/.test(code)) router.push(`/join/${code}`); }) },
     { header: 'Account' },
     { label: 'Sign out', icon: 'rectangle.portrait.and.arrow.right', onPress: () => saveSession(null).then(() => router.replace('/signin')) },
@@ -81,6 +86,11 @@ export default function Trips() {
         {trips && !trips.length ? <View style={{ paddingHorizontal: 18 }}><Empty title="Where to next?" text="Plan a trip, or open an invite link from a friend." /></View> : null}
         <View style={st.grid}>{up.map(t => <SwipeDelete key={t.id} radius={22} label={t.role === 'owner' ? 'Delete' : 'Leave'} icon={t.role === 'owner' ? 'trash.fill' : 'rectangle.portrait.and.arrow.right'} onDelete={() => removeTrip(t)}><TripCard t={t} /></SwipeDelete>)}</View>
         {past.length ? <><Text style={[type.l, st.h, { color: c.ink, marginTop: 18 }]}>Past trips</Text><View style={st.grid}>{past.map(t => <SwipeDelete key={t.id} radius={22} label={t.role === 'owner' ? 'Delete' : 'Leave'} icon={t.role === 'owner' ? 'trash.fill' : 'rectangle.portrait.and.arrow.right'} onDelete={() => removeTrip(t)}><TripCard t={t} /></SwipeDelete>)}</View></> : null}
+        {trips ? <Pressable onPress={() => { tap(); router.push('/agents'); }} accessibilityRole="button" style={({ pressed }) => [st.agent, { backgroundColor: c.paper, opacity: pressed ? 0.85 : 1 }]}>
+          <Icon name="sparkles" size={22} color={c.coral} />
+          <View style={{ flex: 1 }}><Text style={[type.s, { color: c.ink }]}>Connect your AI assistant</Text><Text style={[type.foot, { color: c.ink2, marginTop: 2 }]}>Ask Claude or ChatGPT about your trips, or have it add bookings from your emails.</Text></View>
+          <Icon name="chevron.right" size={14} color={c.ink3} />
+        </Pressable> : null}
       </ScrollView>
       <View style={[st.fab, { bottom: insets.bottom + 16 }]} pointerEvents="box-none">
         <Pressable style={({ pressed }) => [st.fabBtn, { backgroundColor: c.black, opacity: pressed ? 0.85 : 1 }]} onPress={() => { tap(); router.push('/new-trip'); }} accessibilityRole="button">
@@ -126,6 +136,7 @@ const st = StyleSheet.create({
   when: { position: 'absolute', left: 12, top: 12, backgroundColor: 'rgba(17,24,39,.72)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   whenText: { color: '#fff', fontWeight: '700', fontSize: 13 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  agent: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, marginTop: 24, padding: 16, borderRadius: 18 },
   fab: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   fabBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 56, borderRadius: 28, paddingHorizontal: 24, shadowColor: '#111827', shadowOpacity: 0.2, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
   fabText: { fontSize: 17, fontWeight: '700' },
