@@ -302,10 +302,36 @@ if (PICKERS) {
 const MCP_URL = 'https://mcp.foodscape.blog/mcp';
 const CLAUDE_ADD = u => `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${encodeURIComponent('TripBook & FlightView')}&connectorUrl=${encodeURIComponent(u)}`;
 const CHATGPT_ADD = 'https://chatgpt.com/#settings/Connectors';
+const CLAUDE_APP = u => 'claude://' + CLAUDE_ADD(u).slice('https://'.length);
+/* Open Claude or ChatGPT in its installed app when there is one.
+   - Phones and tablets, and the iPhone apps' web views: an ordinary tap on the https link. Claude's app claims
+     claude.ai/customize/connectors?modal=add-custom-connector as a universal link, so iOS opens the app when it's
+     installed and the browser when it isn't. ChatGPT creates custom connectors on its website only, so its link
+     isn't one its app claims and opens in the browser.
+   - Computers: Claude Desktop answers claude:// links (claude://claude.ai/<path> opens that claude.ai page in the
+     app). Try it first; if the page hasn't lost focus to the app's prompt or the app within 1.5 s, there's no app, so
+     open claude.ai instead. Not in Safari, which shows an error page for a link no app answers. */
+const TOUCH_DEVICE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const DESKTOP_SAFARI = !TOUCH_DEVICE && /Safari\//.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\/|Firefox\/|OPR\//.test(navigator.userAgent);
+/* A new tab, without a handle back to this page; this page itself when a new tab can't open. */
+const openTab = u => { const w = window.open(u, '_blank'); if (w) w.opener = null; else location.assign(u); };
+function openAgentLink(e, a) {
+  e.preventDefault();
+  if (NATIVE || TOUCH_DEVICE) { location.href = a.href; return; }
+  if (!a.dataset.app || DESKTOP_SAFARI) { openTab(a.href); return; }
+  let left = false;
+  const gone = () => { left = true; };
+  addEventListener('blur', gone); document.addEventListener('visibilitychange', gone);
+  location.href = a.dataset.app;
+  setTimeout(() => {
+    removeEventListener('blur', gone); document.removeEventListener('visibilitychange', gone);
+    if (!left) openTab(a.href);
+  }, 1500);
+}
 function agentHowTo(url = MCP_URL) {
   return `<p class="t-sub" style="margin:0 2px 14px">Ask Claude or ChatGPT about your plans (“when do we land in Lisbon?”), or forward it a booking email and have it add the reservation and flights for you.</p>
     <div style="display:grid;gap:10px;margin:0 0 14px">
-      <a class="btn black" data-ext href="${esc(CLAUDE_ADD(url))}" target="_blank" rel="noopener" style="min-height:48px">${ic('sparkle')}Add to Claude</a>
+      <a class="btn black" data-ext data-app="${esc(CLAUDE_APP(url))}" href="${esc(CLAUDE_ADD(url))}" target="_blank" rel="noopener" style="min-height:48px">${ic('sparkle')}Add to Claude</a>
       <a class="btn" data-ext href="${CHATGPT_ADD}" target="_blank" rel="noopener" style="min-height:48px">${ic('sparkle')}Add to ChatGPT</a>
     </div>
     <ol class="t-sub" style="margin:0 0 14px;padding-left:22px;display:grid;gap:6px">
@@ -317,11 +343,10 @@ function agentHowTo(url = MCP_URL) {
     <div style="display:flex;gap:8px;align-items:center;margin:0 0 14px"><input class="field" readonly data-agent-url value="${esc(url)}" style="flex:1"><button type="button" class="btn sm" data-agent-copy>Copy</button></div>
     <p class="t-foot muted" style="margin:0 2px 16px">An agent can add things but never change or delete them. What it adds shows as added by your agent, and you can delete it like anything else. Disconnect it any time under Connect your AI assistant in your account menu.</p>`;
 }
-/* Copy and the outside links in a sheet that shows agentHowTo. In the iPhone app's web view a new tab can't open: the
-   link opens in the system browser instead. */
+/* Copy, and the Claude and ChatGPT buttons (openAgentLink), in a sheet that shows agentHowTo. */
 async function agentHowToClick(e, root) {
   const ext = e.target.closest('[data-ext]');
-  if (ext && NATIVE) { e.preventDefault(); location.href = ext.href; return true; }
+  if (ext) { openAgentLink(e, ext); return true; }
   const cp = e.target.closest('[data-agent-copy]'); if (!cp) return !!ext;
   e.stopPropagation(); const v = root.querySelector('[data-agent-url]').value;
   try { await navigator.clipboard.writeText(v); toast('Address copied'); } catch { askSheet('Copy this address', { value: v, readonly: true }); }
