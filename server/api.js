@@ -433,10 +433,10 @@ async function photoSearch(url) {
    1. Wikipedia: a page whose title has most of the place's distinctive words (generic ones like "lodge", "beach" or
       "dinner" don't count), that isn't about a person, a band, a film or the like, and, when we know where the place
       is, that is itself located within 50 km of it;
-   2. Wikimedia Commons: photos taken within ~800 m of the place whose title or description names it (so a grave or a
+   2. Google Places, when GOOGLE_PLACES_KEY is set (a Maps Platform key with Places API (New) enabled): the place's
+      own photo, found by a text search near it. Asked only when 1 finds nothing;
+   3. Wikimedia Commons: photos taken within ~800 m of the place whose title or description names it (so a grave or a
       police dog next door doesn't stand in for a hotel), leaving out portraits and pictures of people;
-   3. Google Places, when GOOGLE_PLACES_KEY is set (a Maps Platform key with Places API (New) enabled): the place's
-      own photo, found by a text search near it. Asked only when 1 and 2 find nothing.
    4. Openverse (openly licensed photos), when nothing else has one, matched strictly by name (openversePhotos).
    ?q=<name>&lat=&lng=. Returns { photo, photos: [{ src, title, desc, credit, page, from }] } (photo = photos[0]; the
    apps offer the others as "Another photo"). Cached at the edge: 30 days, 7 with a Google photo (its address
@@ -452,12 +452,12 @@ const distinctive = q => [...new Set(q.toLowerCase().split(/[^a-z0-9à-ÿ]+/).fi
 async function placePhoto(env, url) {
   const q = (url.searchParams.get('q') || '').slice(0, 120).trim(); if (!q) return err(400, 'Missing q');
   const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
-  const key = new Request(`https://tripbook-photo.cache/v4/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
+  const key = new Request(`https://tripbook-photo.cache/v5/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
   const hit = await cache.match(key); if (hit) return hit;
   let photos = [];
   try { photos.push(...await wikipediaPhotos(q, near)); } catch {}
-  if (near) try { photos.push(...await commonsPhotos(q, near)); } catch {}
   if (!photos.length && env.GOOGLE_PLACES_KEY && (near || distinctive(q).length >= 2)) try { photos.push(...await googlePhotos(env.GOOGLE_PLACES_KEY, q, near)); } catch {}
+  if (near && !photos.length) try { photos.push(...await commonsPhotos(q, near)); } catch {}
   if (!photos.length) try { photos.push(...await openversePhotos(q)); } catch {}
   photos = photos.slice(0, 8);
   const age = !photos.length ? 86400 : photos.some(p => p.from === 'google') ? 7 * 86400 : 30 * 86400;
@@ -522,6 +522,14 @@ async function googlePlacesDiag(req, env, url) {
   const a = new TextEncoder().encode(given), b = new TextEncoder().encode(want);
   let same = want.length >= 32 && a.length === b.length; for (let i = 0; i < a.length && i < b.length; i++) same &= a[i] === b[i];
   if (!same) return err(404, 'Not found');
+  if (url.searchParams.get('pipeline')) { // each source on its own, uncached, as placePhoto would ask them
+    const q = (url.searchParams.get('q') || '').slice(0, 120), lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
+    const run = async f => { try { return (await f()).map(p => `${p.from || ''} ${p.title || ''}`.slice(0, 80)); } catch (e) { return ['error: ' + (e.message || e)]; } };
+    const cached = await caches.default.match(new Request(`https://tripbook-photo.cache/v5/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`));
+    return json({ q, near, cachedNow: cached ? (await cached.json()).photos.map(p => p.from) : null, googleEligible: !!(near || distinctive(q).length >= 2),
+      wikipedia: await run(() => wikipediaPhotos(q, near)), commons: near ? await run(() => commonsPhotos(q, near)) : 'not asked (no location)',
+      google: await run(() => googlePhotos(env.GOOGLE_PLACES_KEY, q, near)), openverse: await run(() => openversePhotos(q)) });
+  }
   const key = env.GOOGLE_PLACES_KEY || '', q = (url.searchParams.get('q') || 'Foxcroft restaurant Constantia Cape Town').slice(0, 120);
   const out = { keySet: !!key, keyLength: key.length, keyLooksLikeGoogle: /^AIza[0-9A-Za-z_-]{35}$/.test(key), keyHasWhitespace: /\s/.test(key) };
   if (!key) return json(out);
