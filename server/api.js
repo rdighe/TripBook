@@ -123,6 +123,7 @@ export async function deleteAccount(env, userId) {
 }
 
 export async function handleApi(req, env, url) {
+  if (url.pathname === '/api/diag/google-places') return googlePlacesDiag(req, env, url); // TEMPORARY: remove after checking the key
   const me = await authenticate(req, env);
   if (!me) return err(401, 'Please sign in');
   const path = url.pathname.replace(/\/+$/, '').split('/').slice(2); // after "/api"
@@ -511,6 +512,31 @@ async function googlePhotos(apiKey, q, near) {
   if (!m.photoUri) return [];
   const by = ph.authorAttributions?.[0];
   return [{ src: m.photoUri, title: place.displayName?.text || q, desc: '', credit: by?.displayName ? `${by.displayName} · Google` : 'Google', page: by?.uri || '', from: 'google' }];
+}
+
+/* TEMPORARY diagnostic for GOOGLE_PLACES_KEY: runs one Google Places lookup and reports what Google answered (statuses
+   and error messages; never the key). Only with the X-Diag-Token header matching the DIAG_TOKEN secret; without that
+   secret it doesn't exist. Remove this and the DIAG_TOKEN secret once the key works. */
+async function googlePlacesDiag(req, env, url) {
+  const given = req.headers.get('X-Diag-Token') || '', want = env.DIAG_TOKEN || '';
+  const a = new TextEncoder().encode(given), b = new TextEncoder().encode(want);
+  let same = want.length >= 32 && a.length === b.length; for (let i = 0; i < a.length && i < b.length; i++) same &= a[i] === b[i];
+  if (!same) return err(404, 'Not found');
+  const key = env.GOOGLE_PLACES_KEY || '', q = (url.searchParams.get('q') || 'Foxcroft restaurant Constantia Cape Town').slice(0, 120);
+  const out = { keySet: !!key, keyLength: key.length, keyLooksLikeGoogle: /^AIza[0-9A-Za-z_-]{35}$/.test(key), keyHasWhitespace: /\s/.test(key) };
+  if (!key) return json(out);
+  const s = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body: JSON.stringify({ textQuery: q, maxResultCount: 1 }),
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.displayName,places.photos' } });
+  const sj = await s.json().catch(() => ({}));
+  out.search = { status: s.status, error: sj.error ? { status: sj.error.status, message: sj.error.message, reason: sj.error.details?.find(d => d.reason)?.reason } : undefined,
+    place: sj.places?.[0]?.displayName?.text, photos: sj.places?.[0]?.photos?.length || 0 };
+  const ph = sj.places?.[0]?.photos?.[0];
+  if (ph) {
+    const m = await fetch(`https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=960&skipHttpRedirect=true&key=${encodeURIComponent(key)}`);
+    const mj = await m.json().catch(() => ({}));
+    out.media = { status: m.status, gotPhoto: !!mj.photoUri, error: mj.error ? { status: mj.error.status, message: mj.error.message } : undefined };
+  }
+  return json(out);
 }
 
 /* ---------- Reading booking confirmations ---------- */
