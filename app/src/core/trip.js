@@ -125,7 +125,21 @@ export function addTodo(E, me, t, list = 'todo') { E.todoExtra.push({ id: uid(),
 export function deleteTodo(E, me, item) { E.deleted.push(item.id); logAct(E, me, 'removed the to-do', item.t); }
 export function savePlace(E, me, v) { E.places.push({ id: uid(), name: v.name, addr: v.addr || '', lat: v.lat ?? null, lng: v.lng ?? null, note: '', by: me, at: Date.now() }); logAct(E, me, 'saved', v.name); }
 export function deletePlace(E, me, p) { E.places = E.places.filter(x => x.id !== p.id); E.deleted.push(p.id); logAct(E, me, 'removed', `${p.name || 'a place'} from Places to visit`); }
-export function deleteReservation(E, me, r) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct(E, me, 'deleted the booking', r.title || ''); }
+/** What a booking brought with it: its budget line and its itinerary entries. Budget lines from before they were linked
+ *  (no `res`) are matched by being added with the booking, in the same moment, under its name. As web/app.js bookingParts. */
+export function bookingParts(E, r) {
+  const mine = x => x.res === r.id || (!x.res && x.at === r.at && x.by === r.by && x.item === r.title);
+  return { expenses: E.expenses.filter(mine), stops: Object.entries(E.stops).flatMap(([date, list]) => (list || []).filter(s => s.res === r.id).map(s => [date, s])) };
+}
+/** Delete a booking with its budget line and itinerary entries, so deleting it doesn't leave its cost in the budget. */
+export function deleteReservation(E, me, r) {
+  const { expenses, stops } = bookingParts(E, r), gone = new Set([r.id, ...expenses.map(x => x.id), ...stops.map(([, s]) => s.id)]);
+  E.reservations = E.reservations.filter(x => x.id !== r.id);
+  E.expenses = E.expenses.filter(x => !gone.has(x.id));
+  for (const [date] of stops) E.stops[date] = E.stops[date].filter(s => !gone.has(s.id));
+  E.deleted.push(...gone);
+  logAct(E, me, 'deleted the booking', r.title || '');
+}
 /** Remove a stop from a day: a tripmate's stop is deleted, one of the trip's own is hidden. */
 export function deleteStop(T, E, me, di, s) {
   const d = T.days[di];
@@ -332,7 +346,7 @@ export function createReservation(T, E, me, people, d) {
     cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
     ...(d.kind === 'flight' && d.from && d.to ? { from: String(d.from).trim().toUpperCase(), to: String(d.to).trim().toUpperCase(), title: withRoute(d.title, String(d.from).trim().toUpperCase(), String(d.to).trim().toUpperCase()) } : {}) };
   E.reservations.push(r);
-  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, by: me, at: t });
+  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, res: id, by: me, at: t });
   if (d.toDay) {
     const stop = (date, x) => {
       if (!inTrip(date)) return;

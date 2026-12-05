@@ -132,7 +132,8 @@ const fmtBooking = r => {
 };
 function tripText(trip, onlyDate) {
   const { T, members, role } = trip, E = mergedEdits(trip.states), people = members.map(core.personName);
-  const out = [`# ${T.title} (${T.start} to ${T.end})`, `Trip id ${trip.tripId}. Your role: ${role}. Tripmates: ${members.map(m => `${core.personName(m)} (${m.role})`).join(', ')}.`];
+  const out = [`# ${T.title} (${T.start} to ${T.end})`, `Trip id ${trip.tripId}. Your role: ${role}. Tripmates: ${members.map(m => `${core.personName(m)} (${m.role})`).join(', ')}.`,
+    `Open in TripBook (to change or delete anything): ${tripUrl(trip.tripId)}, or the TripBook iPhone app.`];
   const resById = new Map(core.allReservations(T, E).map(r => [r.id, r]));
   out.push('', '## Itinerary');
   T.days.forEach((d, di) => {
@@ -163,12 +164,16 @@ function tripText(trip, onlyDate) {
   const B = core.budgetCalc(T, E, people), limit = +E.meta.budget || 0, local = core.localCur(T, E);
   if (B.items.length) {
     out.push('', '## Budget', `Total ${core.fUSD(B.total)}${local !== 'USD' ? ` (${core.fLOC(B.total * B.rate, local)}, at ${B.rate} ${local} per USD)` : ''}; paid ${core.fUSD(B.paid)}, still owed ${core.fUSD(B.owed)}${limit ? `; budget ${core.fUSD(limit)}` : ''}.`);
-    for (const x of B.items) { const usd = x.usd || x.zar ? core.usdOf(x, B.rate) : null;
-      out.push(`- ${x.item}: ${usd == null ? 'not priced' : core.fUSD(usd)}${x.zar ? ` (${core.fLOC(x.zar, local)})` : ''}; ${x.cat}${x.paidBy ? `, paid by ${x.paidBy}` : x.status === 'owed' ? ', not paid yet' : ''}${x.split?.length && x.split.length < people.length ? `, split with ${x.split.join(', ')}` : ''}`); }
+    const same = x => B.items.filter(y => norm(y.item) === norm(x.item) && (y.usd || 0) === (x.usd || 0) && (y.zar || 0) === (x.zar || 0)).length;
+    for (const x of B.items) { const usd = x.usd || x.zar ? core.usdOf(x, B.rate) : null, n = same(x);
+      out.push(`- ${x.item}: ${usd == null ? 'not priced' : core.fUSD(usd)}${x.zar ? ` (${core.fLOC(x.zar, local)})` : ''}; ${x.cat}${x.paidBy ? `, paid by ${x.paidBy}` : x.status === 'owed' ? ', not paid yet' : ''}${x.split?.length && x.split.length < people.length ? `, split with ${x.split.join(', ')}` : ''}${n > 1 ? ` (one of ${n} identical lines: possibly a duplicate)` : ''}`); }
     B.settle.forEach(([from, to, amt]) => out.push(`- To settle up: ${from} pays ${to} ${core.fUSD(amt)}`));
   }
   return out.join('\n');
 }
+
+/** Where the person changes or deletes things in this trip themselves: this connection only reads and adds. */
+export const tripUrl = id => `https://www.foodscape.blog/travel/tripbook/?trip=${encodeURIComponent(id)}`;
 
 /* ---------- FlightView ---------- */
 async function flightview(env, me, path, init = {}) {

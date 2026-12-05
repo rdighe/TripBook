@@ -964,8 +964,28 @@ function resSheet(id) {
     ${!PRIVATE && r.emails?.length ? `<h3 class="h-s" style="margin:6px 2px 2px">Emails</h3><p class="t-foot muted" style="margin:0 2px 8px">Open in ${esc(TRIP.emailOwner || 'the booker')}’s Gmail</p><div class="menu-list">${r.emails.map(m => `<button class="menu-item" data-href="${esc(m.url)}">${ic('mail')}<span>${esc(m.label)}<small>${esc(m.date)}</small></span></button>`).join('')}</div>` : ''}
     ${r.user && CAN_EDIT ? `<button class="btn danger wide edit-only" data-delres="${r.id}" style="margin-top:16px">Delete booking</button><p class="t-foot muted" style="margin:10px 2px 0">Added by ${esc(r.by || '')} · ${ago(r.at)}</p>` : ''}`;
   openSheet({ title: RES_KINDS[r.kind]?.[2] || 'Booking', body, mount: api => api.el.addEventListener('click', async e => {
-    const d = e.target.closest('[data-delres]'); if (d && await confirmSheet('Delete this booking?', 'It is deleted for everyone on the trip.', 'Delete booking', { danger: true })) { E.reservations = E.reservations.filter(x => x.id !== r.id); E.deleted.push(r.id); logAct('deleted the booking', r.title); api.close(); refreshAll(); }
+    const d = e.target.closest('[data-delres]'); if (d && await confirmSheet('Delete this booking?', deleteBookingText(r), 'Delete booking', { danger: true })) { deleteBooking(r); api.close(); refreshAll(); }
   }) });
+}
+/* What a booking brought with it: its budget line and its itinerary entries. Budget lines from before they were linked
+   (no `res`) are matched by being added with the booking, in the same moment, under its name. As core bookingParts. */
+function bookingParts(r) {
+  const mine = x => x.res === r.id || (!x.res && x.at === r.at && x.by === r.by && x.item === r.title);
+  return { expenses: E.expenses.filter(mine), stops: Object.entries(E.stops).flatMap(([date, list]) => (list || []).filter(s => s.res === r.id).map(s => [date, s])) };
+}
+function deleteBookingText(r) {
+  const { expenses, stops } = bookingParts(r);
+  const also = [expenses.length && 'its budget line', stops.length && (stops.length === 1 ? 'its itinerary entry' : 'its itinerary entries')].filter(Boolean);
+  return `It is deleted for everyone on the trip${also.length ? `, with ${also.join(' and ')}` : ''}.`;
+}
+/* Delete a booking with its budget line and itinerary entries, so deleting it doesn't leave its cost in the budget. */
+function deleteBooking(r) {
+  const { expenses, stops } = bookingParts(r), gone = new Set([r.id, ...expenses.map(x => x.id), ...stops.map(([, s]) => s.id)]);
+  E.reservations = E.reservations.filter(x => x.id !== r.id);
+  E.expenses = E.expenses.filter(x => !gone.has(x.id));
+  for (const [date] of stops) E.stops[date] = E.stops[date].filter(s => !gone.has(s.id));
+  E.deleted.push(...gone);
+  logAct('deleted the booking', r.title || '');
 }
 /* What the booking form asks, by kind (as the iPhone app's add-res.tsx). */
 const RES_TITLE = { flight: 'Add flight', lodging: 'Add stay' };
@@ -988,7 +1008,7 @@ function createReservation(d) {
     cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: ME, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
     ...(d.kind === 'flight' && d.from && d.to ? { from: d.from, to: d.to, title: withRoute(d.title, d.from, d.to) } : {}) };
   E.reservations.push(r);
-  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), by: ME, at: t });
+  if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? ME : '', split: PEOPLE.map(p => p.name), res: id, by: ME, at: t });
   if (d.toDay) {
     const stop = (date, x) => {
       if (!inTrip(date)) return;
@@ -1399,7 +1419,7 @@ function swipeDelete(key) {
   const [kind, a, b] = key.split('|');
   if (kind === 'stop') { const s = dayStops(+a).find(x => x.key === b); if (s) removeStop(+a, s); return; }
   if (kind === 'place') { const p = E.places.find(x => x.id === a); E.places = E.places.filter(x => x.id !== a); E.deleted.push(a); logAct('removed', `${p?.name || 'a place'} from Places to visit`); }
-  if (kind === 'res') { const r = E.reservations.find(x => x.id === a); E.reservations = E.reservations.filter(x => x.id !== a); E.deleted.push(a); logAct('deleted the booking', r?.title || ''); }
+  if (kind === 'res') { const r = E.reservations.find(x => x.id === a); if (r) deleteBooking(r); }
   if (kind === 'exp') { const x = E.expenses.find(y => y.id === a); E.expenses = E.expenses.filter(y => y.id !== a); E.deleted.push(a); logAct('deleted the expense', x?.item || ''); }
   refreshAll(); toast('Deleted');
 }

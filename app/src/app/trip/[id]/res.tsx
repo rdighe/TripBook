@@ -22,7 +22,8 @@ export default function Reservation() {
   const docs = T.docs.filter((d: any) => d.res === r.id), mine = files.filter(f => f.res === r.id), status = core.resStatus(r);
   const tone: any = { flight: [c.blueSoft, c.blue], lodging: [c.purpleSoft, c.purple], activity: [c.coralSoft, c.coral], food: [c.coralSoft, c.coral] }[r.kind] || [c.pill, c.ink];
   const copy = async () => { tap(); await Clipboard.setStringAsync(r.conf); Alert.alert('Copied', r.conf); };
-  const del = () => Alert.alert('Delete this booking for everyone?', r.title, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { t.edit(E => core.deleteReservation(E, me, r)); router.back(); } }]);
+  const del = () => { const { expenses, stops } = core.bookingParts(E, r), also = [expenses.length && 'its budget line', stops.length && (stops.length === 1 ? 'its itinerary entry' : 'its itinerary entries')].filter(Boolean);
+    Alert.alert('Delete this booking for everyone?', `${r.title}${also.length ? `\n\nThis also deletes ${also.join(' and ')}.` : ''}`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { t.edit(E => core.deleteReservation(E, me, r)); router.back(); } }]); };
 
   return (
     <View style={{ flex: 1, backgroundColor: c.ground }}>
