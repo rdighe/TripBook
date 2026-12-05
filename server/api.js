@@ -452,14 +452,21 @@ const distinctive = q => [...new Set(q.toLowerCase().split(/[^a-z0-9à-ÿ]+/).fi
 async function placePhoto(env, url) {
   const q = (url.searchParams.get('q') || '').slice(0, 120).trim(); if (!q) return err(400, 'Missing q');
   const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
-  const key = new Request(`https://tripbook-photo.cache/v5/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
+  const key = new Request(`https://tripbook-photo.cache/v6/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`), cache = caches.default;
   const hit = await cache.match(key); if (hit) return hit;
-  let photos = [];
-  try { photos.push(...await wikipediaPhotos(q, near)); } catch {}
-  if (!photos.length && env.GOOGLE_PLACES_KEY && (near || distinctive(q).length >= 2)) try { photos.push(...await googlePhotos(env.GOOGLE_PLACES_KEY, q, near)); } catch {}
-  if (near && !photos.length) try { photos.push(...await commonsPhotos(q, near)); } catch {}
-  if (!photos.length) try { photos.push(...await openversePhotos(q)); } catch {}
+  // A source that fails (an error, a timeout, Google over its quota) doesn't make the place "photo-less": if nothing was
+  // found and anything failed, the answer says retry and isn't cached, here or in the apps, so the next look asks again.
+  let photos = [], failed = false;
+  const ask = async f => { try { photos.push(...await f()); } catch { failed = true; } };
+  await ask(() => wikipediaPhotos(q, near));
+  if (!photos.length && env.GOOGLE_PLACES_KEY && (near || distinctive(q).length >= 2)) await ask(() => googlePhotos(env.GOOGLE_PLACES_KEY, q, near));
+  if (near && !photos.length) await ask(() => commonsPhotos(q, near));
+  if (!photos.length) await ask(() => openversePhotos(q));
   photos = photos.slice(0, 8);
+  if (!photos.length && failed) { // kept 10 minutes here (so a busy source isn't asked over and over), never in the apps
+    const res = new Response(JSON.stringify({ photo: null, photos: [], retry: true }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } });
+    await cache.put(key, res.clone()); return res;
+  }
   const age = !photos.length ? 86400 : photos.some(p => p.from === 'google') ? 7 * 86400 : 30 * 86400;
   const res = new Response(JSON.stringify({ photo: photos[0] || null, photos }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${age}` } });
   await cache.put(key, res.clone()); return res;
@@ -472,7 +479,7 @@ async function placePhoto(env, url) {
 async function openversePhotos(q) {
   const words = distinctive(q); if (words.length < 2 && !(words[0]?.length >= 8)) return [];
   const r = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12&mature=false`, { headers: UA });
-  if (!r.ok) return [];
+  if (!r.ok) throw new Error(`Openverse ${r.status}`);
   const j = await r.json(), esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const whole = (t, w) => new RegExp(`(^|[^a-z0-9à-ÿ])${esc(w)}($|[^a-z0-9à-ÿ])`, 'i').test(t);
   return (j.results || []).filter(x => x.url && (x.width || 0) >= 600 && (x.width || 0) >= (x.height || 0) * 0.9 && words.every(w => whole(String(x.title || '').toLowerCase(), w)))
@@ -505,13 +512,15 @@ async function commonsPhotos(q, near) {
 }
 async function googlePhotos(apiKey, q, near) {
   const body = { textQuery: q, maxResultCount: 1, ...(near ? { locationBias: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: 5000 } } } : {}) };
-  const s = await (await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'places.displayName,places.photos' } })).json();
-  const place = s.places?.[0], ph = place?.photos?.[0]; if (!ph) return [];
-  const m = await (await fetch(`https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=960&skipHttpRedirect=true&key=${apiKey}`)).json();
-  if (!m.photoUri) return [];
+  const s = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'places.displayName,places.photos' } });
+  if (!s.ok) throw new Error(`Google search ${s.status}`); // over quota, a bad key, Google down: a failure, not "no photo"
+  const found = await s.json(), place = found.places?.[0], ph = place?.photos?.[0]; if (!ph) return [];
+  const mr = await fetch(`https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=960&skipHttpRedirect=true&key=${apiKey}`);
+  if (!mr.ok) throw new Error(`Google photo ${mr.status}`);
+  const m = await mr.json(); if (!m.photoUri) throw new Error('Google photo without an address');
   const by = ph.authorAttributions?.[0];
-  return [{ src: m.photoUri, title: place.displayName?.text || q, desc: '', credit: by?.displayName ? `${by.displayName} · Google` : 'Google', page: by?.uri || '', from: 'google' }];
+  return [{ src: m.photoUri, title: place.displayName?.text || q, desc: '', credit: by?.displayName ? `${by.displayName} · Google` : 'Google', page: by?.uri || '', from: 'google', at: Date.now() }]; // at: Google's photo addresses expire, so the apps ask again after a week
 }
 
 /* TEMPORARY diagnostic for GOOGLE_PLACES_KEY: runs one Google Places lookup and reports what Google answered (statuses
@@ -525,7 +534,7 @@ async function googlePlacesDiag(req, env, url) {
   if (url.searchParams.get('pipeline')) { // each source on its own, uncached, as placePhoto would ask them
     const q = (url.searchParams.get('q') || '').slice(0, 120), lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
     const run = async f => { try { return (await f()).map(p => `${p.from || ''} ${p.title || ''}`.slice(0, 80)); } catch (e) { return ['error: ' + (e.message || e)]; } };
-    const cached = await caches.default.match(new Request(`https://tripbook-photo.cache/v5/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`));
+    const cached = await caches.default.match(new Request(`https://tripbook-photo.cache/v6/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(2) + ',' + near.lng.toFixed(2) : ''}`));
     return json({ q, near, cachedNow: cached ? (await cached.json()).photos.map(p => p.from) : null, googleEligible: !!(near || distinctive(q).length >= 2),
       wikipedia: await run(() => wikipediaPhotos(q, near)), commons: near ? await run(() => commonsPhotos(q, near)) : 'not asked (no location)',
       google: await run(() => googlePhotos(env.GOOGLE_PLACES_KEY, q, near)), openverse: await run(() => openversePhotos(q)) });

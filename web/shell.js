@@ -76,11 +76,13 @@ function routeSketch(points, color, w = 300, h = 132, pad = 18) {
 /* Place photos, found by the TripBook server (/api/place-photo: Wikipedia, then Wikimedia Commons photos taken nearby that
    name the place, then Google Places). Each place's candidates are cached on the device (CANDS, misses included); PHOTOS
    holds the one to show, after the trip's choices (a removed photo, or another candidate: E.photoPicks, set by app.js). */
-const CANDS = LSJ.get('tb:photos5', {}), PHOTOS = {};
+const CANDS = LSJ.get('tb:photos6', {}), PHOTOS = {};
 /* A place with no photo anywhere is asked about again after a day (CANDS_MISS: when it was last missed), so a place you
    add gets one as soon as one turns up instead of being remembered as photo-less for good. */
-const CANDS_MISS = LSJ.get('tb:photos5-miss', {});
+const CANDS_MISS = LSJ.get('tb:photos6-miss', {});
 for (const k of Object.keys(CANDS)) if (!CANDS[k]?.length && Date.now() - (CANDS_MISS[k] || 0) > 864e5) { delete CANDS[k]; delete CANDS_MISS[k]; }
+// Google's photo addresses expire: a place with one is asked about again after six days.
+for (const k of Object.keys(CANDS)) if (CANDS[k]?.some(p => p.from === 'google' && Date.now() - (p.at || 0) > 6 * 864e5)) delete CANDS[k];
 let PHOTO_PICKS = {};
 /* A photo a tripmate added themselves is one of the trip's files ({file: '/api/trips/<id>/files/<fid>'} in the pick); it
    needs the session to fetch, so it is shown from a blob: URL (PICK_SRC) once loaded. */
@@ -113,9 +115,10 @@ function pumpPhotos() {
     const job = photoQ.shift(); photoBusy++;
     if (job.k in CANDS) { job.res(PHOTOS[job.k]); photoBusy--; continue; }
     fetch(`${API}/api/place-photo?q=${encodeURIComponent(job.name)}${job.near ? `&lat=${job.near.lat.toFixed(4)}&lng=${job.near.lng.toFixed(4)}` : ''}`, { headers: { Authorization: authHeader() } }).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(j => {
+      if (j.retry) return job.res(null); // a source failed: not "no photo", ask again next time
       CANDS[job.k] = j.photos || (j.photo ? [j.photo] : []); PHOTOS[job.k] = choosePhoto(job.k);
-      if (!CANDS[job.k].length) { CANDS_MISS[job.k] = Date.now(); LSJ.set('tb:photos5-miss', CANDS_MISS); }
-      LSJ.set('tb:photos5', CANDS); job.res(PHOTOS[job.k]);
+      if (!CANDS[job.k].length) { CANDS_MISS[job.k] = Date.now(); LSJ.set('tb:photos6-miss', CANDS_MISS); }
+      LSJ.set('tb:photos6', CANDS); job.res(PHOTOS[job.k]);
     }).catch(() => job.res(null)).finally(() => { photoBusy--; setTimeout(pumpPhotos, 120); });
   }
 }
