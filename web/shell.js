@@ -341,10 +341,10 @@ function agentHowTo(url = MCP_URL) {
       <li><b>Claude:</b> the button opens Claude’s “Add custom connector” with everything filled in. Tap Add, then Connect.</li>
       <li><b>ChatGPT:</b> in Apps &amp; Connectors, turn on Developer mode under Advanced settings, choose Create, and paste the address below (authentication: OAuth).</li>
       <li><b>Any other AI app</b> that connects to MCP servers: add a custom connector with this address.</li>
-      <li>Sign in with your TripBook account and choose whether it may only read, or read and add.</li>
+      <li>Sign in with your TripBook account and choose what it may do: read, add, and change and delete.</li>
     </ol>
     <div style="display:flex;gap:8px;align-items:center;margin:0 0 14px"><input class="field" readonly data-agent-url value="${esc(url)}" style="flex:1"><button type="button" class="btn sm" data-agent-copy>Copy</button></div>
-    <p class="t-foot muted" style="margin:0 2px 16px">An agent can add things but never change or delete them. What it adds shows as added by your agent, and you can delete it like anything else. Disconnect it any time under Connect your AI assistant in your account menu.</p>`;
+    <p class="t-foot muted" style="margin:0 2px 16px">An agent changes or deletes things only when you ask it to, and only if you let it when connecting. What it adds or changes shows as done by your agent in the trip’s activity. Disconnect it any time under Connect your AI assistant in your account menu.</p>`;
 }
 /* Copy, and the Claude and ChatGPT buttons (openAgentLink), in a sheet that shows agentHowTo. */
 async function agentHowToClick(e, root) {
@@ -362,7 +362,7 @@ function agentsSheet() {
       let r; try { r = await apiFetch('/api/me/agents'); } catch (e) { return api.set(agentHowTo() + `<p class="muted">${esc(e.message)}</p>`); }
       api.set(`${agentHowTo(r.url || MCP_URL)}
         <h3 class="h-s" style="margin:4px 2px 8px">Connected</h3>
-        ${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('sparkle')}<span>${esc(g.name)}<small>${g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn sm danger" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>`
+        ${r.agents.length ? `<div class="menu-list">${r.agents.map(g => `<div class="menu-item" style="cursor:default">${ic('sparkle')}<span>${esc(g.name)}<small>${g.canEdit ? 'Can read, add and change' : g.canAdd ? 'Can read and add' : 'Can read'} · connected ${esc(when(g.connected))}</small></span><button type="button" class="btn sm danger" data-agent-off="${esc(g.id)}" data-agent-name="${esc(g.name)}">Disconnect</button></div>`).join('')}</div>`
           : '<p class="muted" style="margin:0 2px">No agents connected yet.</p>'}`);
     };
     api.el.addEventListener('click', async e => {

@@ -72,20 +72,25 @@ export function usePhotoChoice(name: string | null, near: { lat: number; lng: nu
 
 /* Travel legs */
 export const LEGS: Record<string, { m: number; km: number }> = kv.get('tb:legs', {});
+/** Each leg's route as a line (encoded polyline), for the map: legKey → line. The oldest go once there are many. */
+export const ROUTES: Record<string, string> = kv.get('tb:routes', {});
+{ const ks = Object.keys(ROUTES); if (ks.length > 400) ks.slice(0, ks.length - 300).forEach(k => delete ROUTES[k]); }
 const legQ: { k: string; a: any; b: any; mode: string }[] = []; let legBusy = 0, legVersion = 0, saveLegsT: any = null;
 const legSubs = new Set<() => void>();
 export function wantLeg(a: any, b: any, mode: string) {
-  const k = legKey(a, b, mode); if (LEGS[k] || legQ.some(q => q.k === k)) return;
+  const k = legKey(a, b, mode); if ((LEGS[k] && ROUTES[k]) || legQ.some(q => q.k === k)) return;
   legQ.push({ k, a, b, mode }); setTimeout(pumpLegs, 0);
 }
 function pumpLegs() {
   while (legBusy < 2 && legQ.length) {
     const { k, a, b, mode } = legQ.shift()!; legBusy++;
-    fetch(`https://routing.openstreetmap.de/routed-${mode === 'walk' ? 'foot' : 'car'}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`)
+    // the whole line for short legs; a simplified one (still along the roads) for long drives, to keep it small
+    const far = Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) > 0.3;
+    fetch(`https://routing.openstreetmap.de/routed-${mode === 'walk' ? 'foot' : 'car'}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=${far ? 'simplified' : 'full'}&geometries=polyline`)
       .then(r => r.json()).then(j => {
         const r = j.routes?.[0]; if (!r) return;
-        LEGS[k] = { m: Math.round(r.duration / 60), km: r.distance / 1000 };
-        clearTimeout(saveLegsT); saveLegsT = setTimeout(() => { kv.set('tb:legs', LEGS); legVersion++; legSubs.forEach(f => f()); }, 600);
+        LEGS[k] = { m: Math.round(r.duration / 60), km: r.distance / 1000 }; if (r.geometry) ROUTES[k] = r.geometry;
+        clearTimeout(saveLegsT); saveLegsT = setTimeout(() => { kv.set('tb:legs', LEGS); kv.set('tb:routes', ROUTES); legVersion++; legSubs.forEach(f => f()); }, 600);
       })
       .catch(() => {}).finally(() => { legBusy--; setTimeout(pumpLegs, 250); });
   }
@@ -97,22 +102,29 @@ export const useLegsVersion = () => useSyncExternalStore(f => { legSubs.add(f); 
 export const legModes = (tripId: string): Record<string, string> => kv.get(`tb:${tripId}:legModes`, {});
 export const setLegMode = (tripId: string, key: string, mode: string) => { const m = legModes(tripId); m[key] = mode; kv.set(`tb:${tripId}:legModes`, m); };
 
-/* Place search (OpenStreetMap Nominatim, as the website's search box) */
-export type Found = { name: string; addr: string; lat: number; lng: number; tags?: string };
-export async function searchPlaces(q: string, near: { lat: number; lng: number } | null): Promise<Found[]> {
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&extratags=1&q=${encodeURIComponent(q)}${near ? `&viewbox=${near.lng - 2},${near.lat + 2},${near.lng + 2},${near.lat - 2}` : ''}`,
+/* Place search: Google Places through the TripBook server (/api/place-search: it knows the wineries, restaurants and
+   guesthouses OpenStreetMap often doesn't), then OpenStreetMap Nominatim for what Google didn't list, as the website's
+   search box. Either can fail on its own. */
+export type Found = { name: string; addr: string; lat: number; lng: number; tags?: string; gid?: string };
+const nameKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9à-ÿ]+/g, ' ').trim();
+const near1 = (a: Found, b: Found) => Math.abs(a.lat - b.lat) < 0.01 && Math.abs(a.lng - b.lng) < 0.01;
+async function osmSearch(q: string, near: { lat: number; lng: number } | null, limit = 6): Promise<Found[]> {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${limit}&extratags=1&q=${encodeURIComponent(q)}${near ? `&viewbox=${near.lng - 2},${near.lat + 2},${near.lng + 2},${near.lat - 2}` : ''}`,
     { headers: { 'Accept-Language': 'en' } });
   const js: any[] = await r.json();
   const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   return js.map(x => ({ name: x.name || x.display_name.split(',')[0], addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon, tags: cap(String(x.type || '').replace(/_/g, ' ')) }));
 }
+const googleSearch = (q: string, near: { lat: number; lng: number } | null) =>
+  api<{ results?: Found[] }>(`/api/place-search?q=${encodeURIComponent(q)}${near ? `&lat=${near.lat.toFixed(3)}&lng=${near.lng.toFixed(3)}` : ''}`).then(j => j.results || []).catch(() => [] as Found[]);
+export async function searchPlaces(q: string, near: { lat: number; lng: number } | null): Promise<Found[]> {
+  const [g, o] = await Promise.all([googleSearch(q, near), osmSearch(q, near).catch(() => [] as Found[])]);
+  return [...g, ...o.filter(x => !g.some(y => nameKey(y.name) === nameKey(x.name) || near1(x, y)))].slice(0, 8);
+}
 
-/** The first OpenStreetMap match for an address or a name, or {} (best effort). */
+/** Where an address or a name is: Google's first match, else OpenStreetMap's, or {} (best effort). */
 export async function geocode(q: string): Promise<{ lat?: number; lng?: number; addr?: string }> {
   if (!q) return {};
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
-    const [x] = await r.json();
-    return x ? { lat: +x.lat, lng: +x.lon, addr: x.display_name.split(',').slice(1, 4).join(',').trim() } : {};
-  } catch { return {}; }
+  const [g] = await googleSearch(q, null); if (g) return { lat: g.lat, lng: g.lng, addr: g.addr };
+  try { const [x] = await osmSearch(q, null, 1); return x ? { lat: x.lat, lng: x.lng, addr: x.addr } : {}; } catch { return {}; }
 }

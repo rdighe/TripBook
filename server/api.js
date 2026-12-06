@@ -100,7 +100,7 @@ async function deleteFlightViewData(env, req) {
 async function connectedAgents(env, userId) {
   const out = []; let cursor;
   do { const r = await env.OAUTH_PROVIDER.listUserGrants(String(userId), { cursor }); out.push(...r.items); cursor = r.cursor; } while (cursor && out.length < 200);
-  return out.sort((a, b) => b.createdAt - a.createdAt).map(g => ({ id: g.id, name: g.metadata?.clientName || 'An AI agent', canAdd: (g.scope || []).includes('trips:write'), connected: g.createdAt * 1000 }));
+  return out.sort((a, b) => b.createdAt - a.createdAt).map(g => ({ id: g.id, name: g.metadata?.clientName || 'An AI agent', canAdd: (g.scope || []).includes('trips:write'), canEdit: (g.scope || []).includes('trips:edit'), connected: g.createdAt * 1000 }));
 }
 async function disconnectAgents(env, userId) {
   if (!env.OAUTH_PROVIDER) return;
@@ -172,6 +172,10 @@ export async function handleApi(req, env, url) {
   if (path[0] === 'mapkit-token' && M === 'GET') return mapkitConfigured(env) ? json(await mapkitToken(env)) : err(404, 'Apple Maps is not set up on this server');
   if (path[0] === 'photo' && M === 'GET') return photoSearch(url);
   if (path[0] === 'place-photo' && M === 'GET') return placePhoto(env, url);
+  if (path[0] === 'place-search' && M === 'GET') {
+    if (await limited(env, `places:${me.userId}`, 600, 3600e3)) return err(429, 'Too many place searches; try again in a while');
+    return placeSearch(env, url);
+  }
 
   if (path[0] !== 'trips') return err(404, 'Not found');
 
@@ -471,6 +475,29 @@ async function placePhoto(env, url) {
   const res = new Response(JSON.stringify({ photo: photos[0] || null, photos }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${age}` } });
   await cache.put(key, res.clone()); return res;
 }
+/* Place search for the apps' "Add a place" and booking address boxes: Google Places (Text Search, New) when
+   GOOGLE_PLACES_KEY is set, which knows the wineries, restaurants and guesthouses OpenStreetMap often doesn't. Near the
+   trip when the app says where (lat/lng: a 50 km bias, not a limit). ?q=&lat=&lng=. Returns { results: [{ name, addr,
+   lat, lng, tags, gid }] }, or { results: [], google: false } without a key (the apps then use OpenStreetMap alone).
+   Cached at the edge for a week. */
+export async function googlePlaces(apiKey, q, near, max = 6) {
+  const body = { textQuery: q, maxResultCount: max, languageCode: 'en', ...(near ? { locationBias: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: 50000 } } } : {}) };
+  const r = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.primaryTypeDisplayName' } });
+  if (!r.ok) throw new Error(`Google search ${r.status}`);
+  return ((await r.json()).places || []).filter(p => p.location).map(p => ({ name: p.displayName?.text || q, addr: (p.formattedAddress || '').split(',').slice(0, 3).join(',').trim(),
+    lat: Math.round(p.location.latitude * 1e6) / 1e6, lng: Math.round(p.location.longitude * 1e6) / 1e6, tags: p.primaryTypeDisplayName?.text || '', gid: p.id }));
+}
+async function placeSearch(env, url) {
+  const q = (url.searchParams.get('q') || '').slice(0, 120).trim(); if (q.length < 2) return json({ results: [] });
+  if (!env.GOOGLE_PLACES_KEY) return json({ results: [], google: false });
+  const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
+  const key = new Request(`https://tripbook-places.cache/v1/${encodeURIComponent(q.toLowerCase())}@${near ? near.lat.toFixed(1) + ',' + near.lng.toFixed(1) : ''}`), cache = caches.default;
+  const hit = await cache.match(key); if (hit) return hit;
+  let results; try { results = await googlePlaces(env.GOOGLE_PLACES_KEY, q, near); } catch (e) { return err(502, 'Place search is unavailable right now'); }
+  const res = new Response(JSON.stringify({ results }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=604800' } });
+  await cache.put(key, new Response(res.clone().body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=604800' } })); return res;
+}
 /* 4. Openverse (openly licensed photos, mostly from Flickr; no key needed), for the hotels, restaurants and tours that
    Wikipedia and Commons don't have. Openverse has no locations, so a match must name the place outright: every one of
    its distinctive words, as whole words in the photo's title, and at least two of them unless the one is long and
@@ -531,6 +558,7 @@ async function googlePlacesDiag(req, env, url) {
   const a = new TextEncoder().encode(given), b = new TextEncoder().encode(want);
   let same = want.length >= 32 && a.length === b.length; for (let i = 0; i < a.length && i < b.length; i++) same &= a[i] === b[i];
   if (!same) return err(404, 'Not found');
+  if (url.searchParams.get('search')) return json({ results: await googlePlaces(env.GOOGLE_PLACES_KEY, url.searchParams.get('search'), url.searchParams.get('lat') ? { lat: +url.searchParams.get('lat'), lng: +url.searchParams.get('lng') } : null) });
   if (url.searchParams.get('pipeline')) { // each source on its own, uncached, as placePhoto would ask them
     const q = (url.searchParams.get('q') || '').slice(0, 120), lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng')), near = isFinite(lat) && isFinite(lng) ? { lat, lng } : null;
     const run = async f => { try { return (await f()).map(p => `${p.from || ''} ${p.title || ''}`.slice(0, 80)); } catch (e) { return ['error: ' + (e.message || e)]; } };

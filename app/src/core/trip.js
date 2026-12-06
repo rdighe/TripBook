@@ -90,6 +90,49 @@ export function legOf(T, s, nxt, { legs = {}, modes = {}, want } = {}) {
   return { p, q, mode, straight, real: !!L, m: L ? L.m : Math.round(straight * 1.3 / (mode === 'walk' ? 4.8 : straight < 15 ? 35 : 65) * 60), km: L ? L.km : straight * 1.3, fly: straight > 300 };
 }
 
+/* ---------- the map's lines ---------- */
+/** A route's line from OpenStreetMap routing (Google's encoded-polyline format, 5 decimals) as [{lat, lng}]. */
+export function decodePolyline(str) {
+  const out = []; let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, shift = 0, res = 0;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 31) << shift; shift += 5; } while (b >= 32 && i < str.length);
+      const d = res & 1 ? ~(res >> 1) : res >> 1; if (k) lng += d; else lat += d;
+    }
+    out.push({ lat: lat / 1e5, lng: lng / 1e5 });
+  }
+  return out;
+}
+/** A flight's line: a gentle arc from p to q (bowed to one side, as flight maps draw them). */
+export function flightArc(p, q, n = 40) {
+  let dl = q.lng - p.lng; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+  const mx = p.lng + dl / 2, my = (p.lat + q.lat) / 2, bow = 0.18, cx = mx - (q.lat - p.lat) * bow, cy = my + dl * bow;
+  return Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return { lat: u * u * p.lat + 2 * u * t * cy + t * t * q.lat, lng: u * u * p.lng + 2 * u * t * cx + t * t * (p.lng + dl) }; });
+}
+/** The line from one stop to the next on the map: a flight's arc (far apart, or a flight between them), else the road
+ *  or footpath route once OpenStreetMap routing has it (routes: legKey → encoded line; want asks for it), else straight. */
+export function legPath(T, s, nxt, { routes = {}, modes = {}, want, fly = false } = {}) {
+  const p = posOf(T, s), q = posOf(T, nxt);
+  if (!p || !q || p.world || q.world) return null;
+  const straight = km(p, q); if (straight < 0.05) return null;
+  if (straight > 300 || ((fly || s.type === 'flight') && straight > 50)) return { kind: 'fly', pts: flightArc(p, q) };
+  const mode = modes[`${s.key}|${nxt.key}`] || (straight < 1.2 ? 'walk' : 'car'), r = routes[legKey(p, q, mode)];
+  if (!r && want) want(p, q, mode);
+  return { kind: mode, pts: r ? decodePolyline(r) : [p, q], real: !!r };
+}
+/** A day's lines for the map, stop to stop in order (a flight with no place of its own between two stops makes theirs a
+ *  flight). story: [{ s, p }] as the map lists the day (p null for stops with no place). */
+export function dayPaths(T, story, opts) {
+  const out = []; let prev = null, flew = false;
+  for (const y of story) {
+    if (!y.p) { if (y.s.type === 'flight') flew = true; continue; }
+    if (prev) { const L = legPath(T, prev.s, y.s, { ...opts, fly: flew }); if (L) out.push(L); }
+    prev = y; flew = false;
+  }
+  return out;
+}
+
 /* ---------- reservations ---------- */
 export const RES_KINDS = { flight: ['Flights', 'airplane', 'Flight'], lodging: ['Lodging', 'bed.double.fill', 'Lodging'], car: ['Rental cars', 'car.fill', 'Rental car'],
   transfer: ['Transfers', 'bus.fill', 'Transfer'], activity: ['Activities', 'ticket.fill', 'Activity'], food: ['Restaurants', 'fork.knife', 'Restaurant'], other: ['Other', 'ticket.fill', 'Other'] };
@@ -342,25 +385,73 @@ export function createReservation(T, E, me, people, d) {
   const id = uid(), t = Date.now(), amt = +d.amt || 0, cur = d.cur || localCur(T, E), inTrip = x => x && x >= T.start && x <= T.end;
   const when = [d.date && fmtShort(d.date), d.time, d.until && '– ' + fmtShort(d.until), d.untilTime].filter(Boolean).join(' ');
   const details = [d.details, d.provider && `Booked with ${d.provider}`, d.cancel && `Cancellation: ${d.cancel}`].filter(Boolean).join('\n');
-  const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
+  const r = { id, kind: d.kind, title: d.title, conf: d.conf || '', when, date: d.date || '', time: d.time || '', until: d.until || '', untilTime: d.untilTime || '',
+    address: d.address || '', lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', details,
     cost: amt ? `${cur} ${amt.toLocaleString()}` : '', status: amt ? (d.paid ? 'paid' : 'owed') : '', by: me, at: t, upd: t, ...(d.fv ? { fv: d.fv } : {}),
     ...(d.kind === 'flight' && d.from && d.to ? { from: String(d.from).trim().toUpperCase(), to: String(d.to).trim().toUpperCase(), title: withRoute(d.title, String(d.from).trim().toUpperCase(), String(d.to).trim().toUpperCase()) } : {}) };
   E.reservations.push(r);
   if (amt) E.expenses.push({ id: uid(), item: r.title, cat: RES_CAT[d.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: d.paid ? 'paid' : 'owed', paidBy: d.paid ? me : '', split: people, res: id, by: me, at: t });
-  if (d.toDay) {
-    const stop = (date, x) => {
-      if (!inTrip(date)) return;
-      const sid = uid(); (E.stops[date] ||= []).push({ id: sid, type: d.kind === 'other' ? 'place' : d.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: id, by: me, at: t, upd: t, ...x });
-      if (E.order[date]) E.order[date].push(sid);
-      if (x.time) placeByTime(T, E, T.days.findIndex(dd => dd.date === date), sid);
-    };
-    const segs = (d.segments || []).filter(g => inTrip(g.date));
-    if (d.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
-    else stop(d.date, { title: d.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
-    if (d.kind === 'lodging' && d.until) stop(d.until, { title: `Check out · ${r.title}`, time: d.untilTime || '' });
-  }
+  if (d.toDay) addBookingStops(T, E, me, r, d);
   logAct(E, me, 'added the reservation', r.title);
   return id;
+}
+/** A booking's itinerary entries: check-in and check-out for stays, each leg for flights, else one on its date. */
+function addBookingStops(T, E, me, r, d) {
+  const t = Date.now(), inTrip = x => x && x >= T.start && x <= T.end;
+  const stop = (date, x) => {
+    if (!inTrip(date)) return;
+    const sid = uid(); (E.stops[date] ||= []).push({ id: sid, type: r.kind === 'other' ? 'place' : r.kind, addr: r.address, lat: r.lat, lng: r.lng, note: '', res: r.id, by: me, at: t, upd: t, ...x });
+    if (E.order[date]) E.order[date].push(sid);
+    if (x.time) placeByTime(T, E, T.days.findIndex(dd => dd.date === date), sid);
+  };
+  const segs = (d.segments || []).filter(g => inTrip(g.date));
+  if (r.kind === 'flight' && segs.length) segs.forEach(g => stop(g.date, { title: g.title || r.title, time: g.time || '', note: g.note || '', lat: null, lng: null, addr: '' }));
+  else stop(d.date, { title: r.kind === 'lodging' ? `Check in · ${r.title}` : r.title, time: d.time || '' });
+  if (r.kind === 'lodging' && d.until) stop(d.until, { title: `Check out · ${r.title}`, time: d.untilTime || '' });
+}
+/** A booking's dates and times: stored on it since bookings had them, else read off its itinerary entries. */
+export function bookingDates(E, r) {
+  if (r.date) return { date: r.date, time: r.time || '', until: r.until || '', untilTime: r.untilTime || '' };
+  const { stops } = bookingParts(E, r), out = /^check out/i, first = stops.find(([, s]) => !out.test(s.title || '')), last = stops.find(([, s]) => out.test(s.title || ''));
+  return { date: first?.[0] || '', time: first?.[1].time || '', until: last?.[0] || '', untilTime: last?.[1].time || '' };
+}
+/** Change a tripmate's booking (as the booking sheet's Edit): its details, cost and dates, keeping its budget line and
+ *  itinerary entries in step. ch: any of title, conf, address, lat, lng, phone, details, amt, cur, paid, paidBy, people,
+ *  date, time, until, untilTime. Returns false if it isn't a booking that can be changed. */
+export function updateReservation(T, E, me, r, ch) {
+  const x = E.reservations.find(y => y.id === r.id); if (!x) return false;
+  const t = Date.now(), { expenses, stops } = bookingParts(E, x), was = bookingDates(E, x);
+  for (const k of ['title', 'conf', 'address', 'phone', 'details']) if (ch[k] != null) x[k] = ch[k];
+  if (ch.lat !== undefined) { x.lat = ch.lat; x.lng = ch.lng; }
+  if (x.kind === 'flight' && x.from && x.to) x.title = withRoute(x.title, x.from, x.to);
+  // its cost: the budget line follows (made, changed, or removed when the cost goes to nothing)
+  if (ch.amt != null || ch.paid != null || ch.cur) {
+    const e = expenses[0], local = localCur(T, E);
+    const cur = ch.cur || (e ? (e.usd != null ? 'USD' : local) : (String(x.cost || '').split(' ')[0] === 'USD' ? 'USD' : local));
+    const amt = ch.amt != null ? +ch.amt || 0 : e ? (e.usd ?? e.zar ?? 0) : parseFloat(String(x.cost || '').replace(/[^\d.]/g, '')) || 0;
+    const paid = ch.paid != null ? !!ch.paid : x.status === 'paid' || x.status === 'points';
+    x.cost = amt ? `${cur} ${amt.toLocaleString()}` : ''; x.status = amt ? (paid ? 'paid' : 'owed') : '';
+    if (!amt) { for (const y of expenses) { E.expenses = E.expenses.filter(z => z.id !== y.id); E.deleted.push(y.id); } }
+    else if (e) Object.assign(e, { usd: cur === 'USD' ? amt : undefined, zar: cur === 'USD' ? undefined : amt, status: paid ? 'paid' : 'owed', paidBy: paid ? e.paidBy || ch.paidBy || me : '', upd: t });
+    else E.expenses.push({ id: uid(), item: x.title, cat: RES_CAT[x.kind] || 'Activities', [cur === 'USD' ? 'usd' : 'zar']: amt, status: paid ? 'paid' : 'owed', paidBy: paid ? ch.paidBy || me : '', split: ch.people || [], res: x.id, by: me, at: t, upd: t });
+  }
+  for (const y of bookingParts(E, x).expenses) if (y.item !== x.title) { y.item = x.title; y.upd = t; }
+  // its dates: the itinerary entries are made again on the new days
+  const now = { date: ch.date ?? was.date, time: ch.time ?? was.time, until: ch.until ?? was.until, untilTime: ch.untilTime ?? was.untilTime };
+  const moved = ['date', 'time', 'until', 'untilTime'].some(k => (now[k] || '') !== (was[k] || ''));
+  Object.assign(x, now, { when: [now.date && fmtShort(now.date), now.time, now.until && '– ' + fmtShort(now.until), now.untilTime].filter(Boolean).join(' ') || x.when });
+  if (moved || (ch.lat !== undefined && stops.length)) {
+    const gone = new Set(stops.map(([, s]) => s.id));
+    for (const [date] of stops) E.stops[date] = (E.stops[date] || []).filter(s => !gone.has(s.id));
+    E.deleted.push(...gone);
+    if (stops.length) addBookingStops(T, E, me, x, now);
+  } else for (const [, s] of stops) {
+    const title = x.kind === 'lodging' ? s.title.replace(/·.*$/, `· ${x.title}`) : x.kind === 'flight' && stops.length > 1 ? s.title : x.title;
+    if (s.title !== title || (ch.address != null && s.addr !== x.address)) Object.assign(s, { title, addr: x.address, upd: t });
+  }
+  x.upd = t; x.updBy = me;
+  logAct(E, me, 'edited the booking', x.title);
+  return true;
 }
 /** A flight's name with its route, "UA 990 SFO → CPT", unless it already names both airports (as web/app.js withRoute). */
 export const withRoute = (title, from, to) => (new RegExp(`\\b${from}\\b[^A-Z]*\\b${to}\\b`).test(title) ? title : `${title} ${from} → ${to}`.trim());

@@ -12,7 +12,7 @@ import { RouteSketch } from '../../../components/RouteSketch';
 import { Icon, Photo, RoundButton, tap } from '../../../components/ui';
 import * as core from '../../../core/trip';
 import { openStop } from '../../../lib/nav';
-import { LEGS, legModes, useLegsVersion, usePhoto } from '../../../lib/places';
+import { LEGS, ROUTES, legModes, useLegsVersion, usePhoto, wantLeg } from '../../../lib/places';
 import { useColors, useDark } from '../../../lib/theme';
 import { useTrip, useTripId } from '../../../lib/useTrip';
 
@@ -61,7 +61,10 @@ export default function TripMap() {
   return (
     <View style={{ flex: 1, backgroundColor: c.ground }}>
       <MapView ref={map} style={StyleSheet.absoluteFill} userInterfaceStyle={dark ? 'dark' : 'light'} showsUserLocation={false} showsPointsOfInterests={false}>
-        {shown.map((x: any) => x.stops.length > 1 ? <Polyline key={'r' + x.i} coordinates={x.stops.map((y: any) => ll(y.p))} strokeColor={x.d.color} strokeWidth={cur ? 4 : 3} lineDashPattern={cur ? undefined : [1]} /> : null)}
+        {/* each leg as it's travelled: the road or footpath route, or a dashed arc for a flight */}
+        {shown.flatMap((x: any) => core.dayPaths(T, x.story, { routes: ROUTES, modes, want: wantLeg }).map((L: any, j: number) =>
+          <Polyline key={`r${x.i}-${j}-${L.real ? 1 : 0}`} coordinates={L.pts.map(ll)} strokeColor={x.d.color} strokeWidth={L.kind === 'fly' ? 2.5 : cur ? 4 : 3}
+            lineDashPattern={L.kind === 'fly' ? [8, 6] : L.kind === 'walk' ? [2, 5] : undefined} lineCap="round" lineJoin="round" />))}
         {shown.flatMap((x: any) => x.stops.map((y: any, k: number) => {
           const on = !!cur && cur.story[sel]?.s.key === y.s.key;
           return (

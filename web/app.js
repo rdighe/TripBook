@@ -107,16 +107,40 @@ const km = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b.lat - a.lat) 
 const dur = mins => mins >= 60 ? `${Math.floor(mins / 60)} hr${mins % 60 ? ' ' + (mins % 60) + ' min' : ''}` : `${Math.max(1, mins)} min`;
 const dist = k => k < 10 ? `${k.toFixed(1)} km` : `${Math.round(k).toLocaleString()} km`;
 
+/* Place search: Google Places through the TripBook server (/api/place-search: it knows the wineries, restaurants and
+   guesthouses OpenStreetMap often doesn't), then OpenStreetMap Nominatim for what Google didn't list. As the app's
+   lib/places.ts searchPlaces. Either can fail on its own. */
+const nameKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9à-ÿ]+/g, ' ').trim();
+async function osmFind(q, near, limit = 6) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${limit}&extratags=1&q=${encodeURIComponent(q)}${near ? `&viewbox=${near.lng - 2},${near.lat + 2},${near.lng + 2},${near.lat - 2}` : ''}`, { headers: { 'Accept-Language': 'en' } });
+  return (await r.json()).map(x => ({ name: x.name || x.display_name.split(',')[0], addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon, tags: cap(String(x.type || '').replace(/_/g, ' ')) }));
+}
+const googleFind = (q, near) => apiFetch(`/api/place-search?q=${encodeURIComponent(q)}${near ? `&lat=${near.lat.toFixed(3)}&lng=${near.lng.toFixed(3)}` : ''}`).then(j => j.results || []).catch(() => []);
+async function findPlaces(q, near) {
+  const [g, o] = await Promise.all([googleFind(q, near), osmFind(q, near).catch(() => [])]);
+  return [...g, ...o.filter(x => !g.some(y => nameKey(y.name) === nameKey(x.name) || (Math.abs(x.lat - y.lat) < 0.01 && Math.abs(x.lng - y.lng) < 0.01)))].slice(0, 8);
+}
+/** Where an address or a name is: Google's first match, else OpenStreetMap's, or null. */
+async function findOne(q) {
+  if (!q || !navigator.onLine) return null;
+  const [g] = await googleFind(q, null); if (g) return g;
+  try { return (await osmFind(q, null, 1))[0] || null; } catch { return null; }
+}
+
 /* Real travel times from OpenStreetMap routing, cached on the device. */
 const LEGS = LSJ.get('tb:legs', {});
+const ROUTES = LSJ.get('tb:routes', {}); // legKey → the route's line (encoded polyline), for the map
+{ const ks = Object.keys(ROUTES); if (ks.length > 400) ks.slice(0, ks.length - 300).forEach(k => delete ROUTES[k]); }
 const legKey = (a, b, mode) => `${mode}:${a.lat.toFixed(4)},${a.lng.toFixed(4)};${b.lat.toFixed(4)},${b.lng.toFixed(4)}`;
 const legQueue = []; let legBusy = 0, legRedraw = null;
-function wantLeg(a, b, mode) { const k = legKey(a, b, mode); if (LEGS[k] || legQueue.some(q => q.k === k)) return; legQueue.push({ k, a, b, mode }); pumpLegs(); }
+function wantLeg(a, b, mode) { const k = legKey(a, b, mode); if ((LEGS[k] && ROUTES[k]) || legQueue.some(q => q.k === k)) return; legQueue.push({ k, a, b, mode }); pumpLegs(); }
 function pumpLegs() {
   while (legBusy < 2 && legQueue.length && navigator.onLine) {
     const { k, a, b, mode } = legQueue.shift(); legBusy++;
-    fetch(`https://routing.openstreetmap.de/routed-${mode === 'walk' ? 'foot' : 'car'}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`)
-      .then(r => r.json()).then(j => { const r = j.routes?.[0]; if (r) { LEGS[k] = { m: Math.round(r.duration / 60), km: r.distance / 1000 }; LSJ.set('tb:legs', LEGS); clearTimeout(legRedraw); legRedraw = setTimeout(() => view === 'itinerary' && refreshAll(), 600); } })
+    const far = Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) > 0.3; // a simplified line (still along the roads) for long drives
+    fetch(`https://routing.openstreetmap.de/routed-${mode === 'walk' ? 'foot' : 'car'}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=${far ? 'simplified' : 'full'}&geometries=polyline`)
+      .then(r => r.json()).then(j => { const r = j.routes?.[0]; if (r) { LEGS[k] = { m: Math.round(r.duration / 60), km: r.distance / 1000 }; if (r.geometry) ROUTES[k] = r.geometry; LSJ.set('tb:legs', LEGS); LSJ.set('tb:routes', ROUTES);
+        clearTimeout(legRedraw); legRedraw = setTimeout(() => { if (view === 'itinerary') refreshAll(); if (MK || map) renderMap(); }, 600); } })
       .catch(() => {}).finally(() => { legBusy--; setTimeout(pumpLegs, 250); });
   }
 }
@@ -127,6 +151,39 @@ function legOf(s, nxt) {
   const straight = km(p, q), mode = legModes[`${s.key}|${nxt.key}`] || (straight < 1.2 ? 'walk' : 'car'), L = LEGS[legKey(p, q, mode)];
   if (!L && straight <= 300) wantLeg(p, q, mode);
   return { p, q, mode, straight, real: !!L, m: L ? L.m : Math.round(straight * 1.3 / (mode === 'walk' ? 4.8 : straight < 15 ? 35 : 65) * 60), km: L ? L.km : straight * 1.3, fly: straight > 300 };
+}
+/* The map's lines, as app/src/core/trip.js legPath/dayPaths: each leg as it's travelled, the road or footpath route
+   once OpenStreetMap routing has it (straight until then), or an arc for a flight. */
+function decodePolyline(str) {
+  const out = []; let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) { let b, shift = 0, res = 0; do { b = str.charCodeAt(i++) - 63; res |= (b & 31) << shift; shift += 5; } while (b >= 32 && i < str.length); const d = res & 1 ? ~(res >> 1) : res >> 1; if (k) lng += d; else lat += d; }
+    out.push([lat / 1e5, lng / 1e5]);
+  }
+  return out;
+}
+function flightArc(p, q, n = 40) {
+  let dl = q.lng - p.lng; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+  const mx = p.lng + dl / 2, my = (p.lat + q.lat) / 2, bow = 0.18, cx = mx - (q.lat - p.lat) * bow, cy = my + dl * bow;
+  return Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return [u * u * p.lat + 2 * u * t * cy + t * t * q.lat, u * u * p.lng + 2 * u * t * cx + t * t * (p.lng + dl)]; });
+}
+function legPath(s, nxt, fly) {
+  const p = posOf(s), q = posOf(nxt); if (!p || !q || p.world || q.world) return null;
+  const straight = km(p, q); if (straight < 0.05) return null;
+  if (straight > 300 || ((fly || s.type === 'flight') && straight > 50)) return { kind: 'fly', pts: flightArc(p, q) };
+  const mode = legModes[`${s.key}|${nxt.key}`] || (straight < 1.2 ? 'walk' : 'car'), r = ROUTES[legKey(p, q, mode)];
+  if (!r) wantLeg(p, q, mode);
+  return { kind: mode, pts: r ? decodePolyline(r) : [[p.lat, p.lng], [q.lat, q.lng]] };
+}
+function dayPaths(di) {
+  const out = []; let prev = null, flew = false;
+  for (const s of dayStops(di)) {
+    if (s.type === 'note' || s.status === 'claude') continue;
+    const p = posOf(s); if (!p || p.world) { if (s.type === 'flight') flew = true; continue; }
+    if (prev) { const L = legPath(prev, s, flew); if (L) out.push(L); }
+    prev = s; flew = false;
+  }
+  return out;
 }
 function legHTML(s, nxt) {
   const L = legOf(s, nxt); if (!L) return '';
@@ -608,7 +665,7 @@ async function suggestForDay(di) {
     const r = await apiFetch(`/api/trips/${TRIP_ID}/assist`, { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', text: `Suggest 3 specific things to do on ${fmtShort(d.date)}${dayTitle(d) ? ' (' + dayTitle(d) + ')' : ''} that fit around what's already planned that day: ${near || 'nothing yet'}. Keep them close to those places. List each in places.` }] }) });
     const places = (r.places || []).slice(0, 4); if (!places.length) return toast('No suggestions this time; try again');
     for (const p of places) {
-      let geo = {}; try { const x = (await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent([p.name, p.area].filter(Boolean).join(', '))}`)).json())[0]; if (x) geo = { lat: +x.lat, lng: +x.lon }; } catch {}
+      let geo = {}; const x = await findOne([p.name, p.area].filter(Boolean).join(', ')); if (x) geo = { lat: x.lat, lng: x.lng };
       (E.stops[d.date] ||= []).push({ id: uid(), type: 'idea', ai: true, title: p.name, addr: p.area || '', lat: geo.lat ?? null, lng: geo.lng ?? null, time: '', note: p.why || '', by: ME, at: now(), upd: now() });
     }
     logAct('asked for suggestions for', dayLabel(di)); if (!showIdeas) { showIdeas = true; store.set('ideas', true); } refreshAll(); toast(`${places.length} suggestions added to ${dayName(d.date)}`);
@@ -746,9 +803,8 @@ function attachSearch(input, onPick) {
     timer = setTimeout(async () => {
       try {
         const near = TRIP.days.flatMap((_, di) => dayStops(di)).map(posOf).find(p => p && !p.world);
-        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&extratags=1&q=${encodeURIComponent(q)}${near ? `&viewbox=${near.lng - 2},${near.lat + 2},${near.lng + 2},${near.lat - 2}` : ''}`, { headers: { 'Accept-Language': 'en' } });
-        const js = await r.json(); if (my !== seq) return;
-        items = [...local(q), ...js.map(x => ({ name: x.name || x.display_name.split(',')[0], addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon, tags: cap(String(x.type || '').replace(/_/g, ' ')) })), { name: `Add “${q}” without a map pin`, addr: '', custom: q }];
+        const js = await findPlaces(q, near); if (my !== seq) return;
+        items = [...local(q), ...js, { name: `Add “${q}” without a map pin`, addr: '', custom: q }];
         draw();
       } catch {}
     }, 400);
@@ -838,7 +894,7 @@ function mkRender() {
       const a = mkPin(p.lat, p.lng, `<div class="pin ${cls}" style="width:${z}px;height:${z}px;${!idea && d.color ? 'background:' + d.color : ''}">${label}</div>`, () => stopSheet(di, s.key), s.title);
       an.push(a); markers[di + '|' + s.key] = { getLatLng: () => [p.lat, p.lng], el: a.el };
     });
-    if (pts.length > 1) ov.push(new mapkit.PolylineOverlay(pts, { enabled: false, style: new mapkit.Style({ strokeColor: d.color, lineWidth: dim ? 2 : 4, strokeOpacity: dim ? .2 : .85, lineJoin: 'round', lineCap: 'round' }) }));
+    for (const L of dayPaths(di)) ov.push(new mapkit.PolylineOverlay(L.pts.map(([a, b]) => new mapkit.Coordinate(a, b)), { enabled: false, style: new mapkit.Style({ strokeColor: d.color, lineWidth: L.kind === 'fly' ? 2.5 : dim ? 2 : 4, strokeOpacity: dim ? .2 : .85, lineJoin: 'round', lineCap: 'round', ...(L.kind === 'fly' ? { lineDash: [8, 6] } : L.kind === 'walk' ? { lineDash: [2, 6] } : {}) }) }));
   });
   E.places.forEach(p => { if (p.lat == null) return; an.push(mkPin(p.lat, p.lng, '<div class="pin saved" style="width:28px;height:28px">★</div>', () => placeSheet(p.id), p.name)); });
   MK.addOverlays(ov); MK.addAnnotations(an);
@@ -902,7 +958,7 @@ function renderMap() {
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(`${idea ? 'idea' : ''}${dim ? ' dim' : ''}${selKey === di + '|' + s.key ? ' sel' : ''}`, idea ? '' : d.color, label), zIndexOffset: dim ? -500 : 0, title: s.title });
       m.on('click', () => stopSheet(di, s.key)); m.addTo(layer); markers[di + '|' + s.key] = m;
     });
-    if (pts.length > 1) L.polyline(pts, { color: d.color, weight: dim ? 2 : 4, opacity: dim ? .2 : .85 }).addTo(layer);
+    for (const P of dayPaths(di)) L.polyline(P.pts, { color: d.color, weight: P.kind === 'fly' ? 2.5 : dim ? 2 : 4, opacity: dim ? .2 : .85, ...(P.kind === 'fly' ? { dashArray: '8 6' } : P.kind === 'walk' ? { dashArray: '2 6' } : {}) }).addTo(layer);
   });
   E.places.forEach(p => { if (p.lat == null) return; const m = L.marker([p.lat, p.lng], { icon: pinIcon('saved', '', '★'), title: p.name }); m.on('click', () => placeSheet(p.id)); m.addTo(layer); });
 }
@@ -1106,7 +1162,7 @@ function addResSheet(kind = 'flight', imported = null) {
         f.amt.value = b.amount || ''; if (b.currency && [...f.cur.options].some(o => o.value === b.currency)) f.cur.value = b.currency;
         f.paid.checked = b.paid !== false;
       };
-      const geocode = async b => { if (!b.address || !navigator.onLine) return {}; try { const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(b.address)}`); const [x] = await r.json(); return x ? { lat: +x.lat, lng: +x.lon } : {}; } catch { return {}; } };
+      const geocode = async b => { const x = await findOne(b.address); return x ? { lat: x.lat, lng: x.lng } : {}; };
       const fromFound = async b => ({ kind: RES_KINDS[b.kind] ? b.kind : 'other', title: b.title || 'Booking', conf: b.conf, date: b.date, time: b.time, until: b.endDate, untilTime: b.endTime, address: b.address, phone: b.phone,
         details: b.details, provider: b.provider, cancel: b.cancel, amt: b.amount, cur: b.currency === 'USD' ? 'USD' : LOCAL === b.currency ? LOCAL : '', paid: b.paid !== false, toDay: true, segments: b.segments, ...(await geocode(b)) });
       drawBox(); if (found) fill(found[0]);
@@ -1296,8 +1352,8 @@ async function ask(q) {
 function savePlace(v, note = '', ai = false) { E.places.push({ ...v, note, id: uid(), by: ME, at: now(), ...(ai ? { ai: true } : {}) }); logAct('saved', `${v.name} to Places to visit`); refreshAll(); toast('Saved to Places to visit'); }
 async function saveSuggested(p) {
   toast(`Finding ${p.name}…`);
-  try { const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent([p.name, p.area].filter(Boolean).join(', '))}`); const [x] = await r.json();
-    savePlace(x ? { name: p.name, addr: x.display_name.split(',').slice(1, 4).join(',').trim(), lat: +x.lat, lng: +x.lon } : { name: p.name, addr: p.area || '' }, p.why || '', true); }
+  try { const x = await findOne([p.name, p.area].filter(Boolean).join(', '));
+    savePlace(x ? { name: p.name, addr: x.addr, lat: x.lat, lng: x.lng } : { name: p.name, addr: p.area || '' }, p.why || '', true); }
   catch { savePlace({ name: p.name, addr: p.area || '' }, p.why || '', true); }
 }
 function placeSheet(id) {

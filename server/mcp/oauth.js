@@ -3,7 +3,7 @@
 // The OAuth machinery itself (client registration, PKCE, tokens, refresh, revocation, discovery metadata) is
 // @cloudflare/workers-oauth-provider, set up in worker.js. This file is the part that is ours:
 //
-//   GET  /authorize        the consent page: which app is asking, where access goes, read only or read and add.
+//   GET  /authorize        the consent page: which app is asking, where access goes, read only, add, and change and delete.
 //   POST /authorize        Allow or Deny. Allow saves the approved request (beginUpstream) and goes on to sign-in.
 //   GET  /oauth/signin     signs the person in: an existing TripBook session on this site, else TripBook's Google
 //                          sign-in (which comes back here with #token=…, a fragment only this page can read).
@@ -14,10 +14,12 @@
 import { AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
 import { authenticate } from '../auth.js';
 
-/** What an agent can be allowed to do. trips:read is always granted; trips:write is the "add" checkbox. */
+/** What an agent can be allowed to do. trips:read is always granted; trips:write is the "Add" checkbox and trips:edit
+ *  "Change and delete". */
 export const SCOPES = {
   'trips:read': 'See your trips (itineraries, bookings, places, budget, notes, tripmates) and your FlightView flights',
-  'trips:write': 'Add bookings, plans, places, expenses, to-dos and flights. It can’t change or delete anything',
+  'trips:write': 'Add bookings, plans, places, expenses, to-dos and flights',
+  'trips:edit': 'Change and delete bookings, itinerary entries, budget lines, places and to-dos, when you ask it to',
 };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -50,6 +52,7 @@ function consentPage(d, handle) {
   <form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(handle)}">
     <label><input type="checkbox" checked disabled><span><b>Read</b><br><small>${esc(SCOPES['trips:read'])}.</small></span></label>
     <label><input type="checkbox" name="write" value="1" checked><span><b>Add</b><br><small>${esc(SCOPES['trips:write'])}. Everything it adds shows as added by your agent, and you can delete it.</small></span></label>
+    <label><input type="checkbox" name="edit" value="1" checked><span><b>Change and delete</b><br><small>${esc(SCOPES['trips:edit'])}. Changes show in the trip’s activity as made by your agent.</small></span></label>
     <p><small>You’ll sign in next. You can disconnect it any time under Connect your AI assistant in TripBook’s account menu.</small></p>
     <div class="row"><button class="no" name="decision" value="deny">Don’t allow</button><button class="yes" name="decision" value="approve">Continue</button></div>
   </form></div>`;
@@ -99,7 +102,7 @@ export async function oauthRoutes(req, env, url) {
         if (!denied.headers.has('Location')) denied.headers.set('Location', denied.redirectTo);
         return new Response(null, { status: 302, headers: denied.headers });
       }
-      const scope = ['trips:read', ...(form.get('write') ? ['trips:write'] : [])];
+      const scope = ['trips:read', ...(form.get('write') ? ['trips:write'] : []), ...(form.get('edit') ? ['trips:edit'] : [])];
       const approved = await oauth.approveConsent(req, handle, { scope });
       const up = await oauth.beginUpstream(approved.request, { headers: approved.headers });
       up.headers.set('Location', `/oauth/signin?state=${encodeURIComponent(up.state)}`);
