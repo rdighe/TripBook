@@ -323,10 +323,26 @@ const nightsOf = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return 
 const capsDate = iso => fmtShort(iso).replace(',', '').toUpperCase(); // "SAT DEC 12"
 const ovHead = (title, right = '') => `<div class="ov-h"><h2 class="h-l">${title}</h2>${right}</div>`;
 
+/* When a stop's time happens, as app/src/core/trip.js stopMoment: a flight's in its departure airport's zone (flight
+   times are local there, wherever the trip is), anything else in the stop's or the trip's zone (else the browser's). */
+const AZ = new Map(); for (let i = 0; i < AIRPORT_TZ.codes.length; i += 5) AZ.set(AIRPORT_TZ.codes.slice(i, i + 3), AIRPORT_TZ.zones[parseInt(AIRPORT_TZ.codes.slice(i + 3, i + 5), 36)]);
+function zonedTime(date, hh, mm, zone) {
+  try {
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const off = t => { const p = Object.fromEntries(f.formatToParts(t).map(x => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(t / 6e4) * 6e4; };
+    const [y, mo, d] = date.split('-').map(Number), wall = Date.UTC(y, mo - 1, d, +hh, +mm);
+    let t = wall - off(wall); t = wall - off(t); return t;
+  } catch { return NaN; }
+}
+function stopMoment(date, s, hh, mm) {
+  const dep = s.type === 'flight' && /\b([A-Z]{3})\s*(?:→|->|–|-)\s*[A-Z]{3}\b/.exec(s.title || '')?.[1], z = dep && AZ.get(dep);
+  const t = z ? zonedTime(date, hh, mm, z) : NaN;
+  return isFinite(t) ? t : new Date(`${date}T${String(hh).padStart(2, '0')}:${mm}:00${s.tz || TRIP.tz || ''}`).getTime();
+}
 /* The next planned stop with a time, from now on (or the trip's first, before it starts). */
 function stopAt(d, s) {
   const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return null;
-  const t = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || TRIP.tz || ''}`).getTime();
+  const t = stopMoment(d.date, s, m[1], m[2]);
   return isFinite(t) ? t : null;
 }
 function nextUp() {
@@ -1681,7 +1697,7 @@ function buildReminders() {
     const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return;
     if (s.type === 'lodging' && !/check in/i.test(s.title)) return;
     if (s.type === 'flight' && !/→/.test(s.title)) return;
-    const at = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || TRIP.tz || ''}`).getTime() - lead[s.type] * 6e4;
+    const at = stopMoment(d.date, s, m[1], m[2]) - lead[s.type] * 6e4;
     if (!(at > now())) return;
     const when = s.type === 'flight' ? 'Departs in 3 hours' : s.type === 'lodging' ? 'Check-in is open' : lead[s.type] >= 60 ? 'Starts in 1 hour' : 'Coming up';
     out.push({ id: `${TRIP_ID}:${d.date}:${s.key}`, at, title: s.title.replace(/^Check in · /, ''), body: `${when} · ${s.time}${s.note ? ' · ' + s.note.slice(0, 90) : ''}` });

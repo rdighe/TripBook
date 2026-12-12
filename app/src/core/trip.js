@@ -3,6 +3,7 @@
 //   E     this device's edits, merged with every other device's (GET/PUT /api/trips/:id/state). Same shape and
 //         same merge rules as the website (web/app.js, "merge & sync"), so the app and the website stay in step.
 // No React and no storage here: the screens (src/lib/useTrip.ts) hold the state and save it.
+import AIRPORT_TZ from './airportTz.js';
 
 export const DAY_HUES = ['#e8590c', '#6741d9', '#a0522d', '#0b7285', '#c2255c', '#2b8a3e', '#1c7ed6', '#5f3dc4'];
 export const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -88,6 +89,29 @@ export function legOf(T, s, nxt, { legs = {}, modes = {}, want } = {}) {
   const straight = km(p, q), mode = modes[`${s.key}|${nxt.key}`] || (straight < 1.2 ? 'walk' : 'car'), L = legs[legKey(p, q, mode)];
   if (!L && straight <= 300 && want) want(p, q, mode);
   return { p, q, mode, straight, real: !!L, m: L ? L.m : Math.round(straight * 1.3 / (mode === 'walk' ? 4.8 : straight < 15 ? 35 : 65) * 60), km: L ? L.km : straight * 1.3, fly: straight > 300 };
+}
+
+/* ---------- time zones ---------- */
+const AZ = new Map(); for (let i = 0; i < AIRPORT_TZ.codes.length; i += 5) AZ.set(AIRPORT_TZ.codes.slice(i, i + 3), AIRPORT_TZ.zones[parseInt(AIRPORT_TZ.codes.slice(i + 3, i + 5), 36)]);
+/** An airport's time zone (IANA name), or ''. */
+export const airportZone = iata => AZ.get(String(iata || '').toUpperCase()) || '';
+/** A flight's departure airport, from its title ("UA 990 SFO → CPT", "UA1011 · IAD → CPT"), or ''. */
+export const departureAirport = title => /\b([A-Z]{3})\s*(?:→|->|–|-)\s*[A-Z]{3}\b/.exec(title || '')?.[1] || '';
+/** The moment a wall-clock time happens in an IANA zone (DST included), or NaN if the zone is unknown. */
+export function zonedTime(date, hh, mm, zone) {
+  try {
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const off = t => { const p = Object.fromEntries(f.formatToParts(t).map(x => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(t / 6e4) * 6e4; };
+    const [y, mo, d] = date.split('-').map(Number), wall = Date.UTC(y, mo - 1, d, +hh, +mm);
+    let t = wall - off(wall); t = wall - off(t); return t;
+  } catch { return NaN; }
+}
+/** When a stop's time happens: a flight's in its departure airport's zone (flight times are local there, wherever the
+ *  trip is), anything else in the stop's or the trip's zone (else the device's). */
+export function stopMoment(T, date, s, hh, mm) {
+  const z = s.type === 'flight' ? airportZone(departureAirport(s.title)) : '';
+  const t = z ? zonedTime(date, hh, mm, z) : NaN;
+  return isFinite(t) ? t : new Date(`${date}T${String(hh).padStart(2, '0')}:${mm}:00${s.tz || T.tz || ''}`).getTime();
 }
 
 /* ---------- the map's lines ---------- */
@@ -258,7 +282,7 @@ export function buildReminders(T, E, tripId) {
     const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return;
     if (s.type === 'lodging' && !/check in/i.test(s.title)) return;
     if (s.type === 'flight' && !/→/.test(s.title)) return;
-    const at = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || T.tz || ''}`).getTime() - lead[s.type] * 6e4;
+    const at = stopMoment(T, d.date, s, m[1], m[2]) - lead[s.type] * 6e4;
     if (!(at > Date.now())) return;
     const when = s.type === 'flight' ? 'Departs in 3 hours' : s.type === 'lodging' ? 'Check-in is open' : lead[s.type] >= 60 ? 'Starts in 1 hour' : 'Coming up';
     out.push({ id: `${tripId}:${d.date}:${s.key}`, at, title: s.title.replace(/^Check in · /, ''), body: `${when} · ${s.time}${s.note ? ' · ' + s.note.slice(0, 90) : ''}` });
@@ -496,7 +520,7 @@ export const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 /** A stop's start as a time (ms), when it has one; uses the stop's or the trip's time zone like buildReminders. */
 export function stopAt(T, d, s) {
   const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return null;
-  const t = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || T.tz || ''}`).getTime();
+  const t = stopMoment(T, d.date, s, m[1], m[2]);
   return isFinite(t) ? t : null;
 }
 /** The next planned stop with a time, from now on (or the trip's first, before it starts). */
