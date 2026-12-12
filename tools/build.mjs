@@ -17,7 +17,7 @@ const html = readFileSync(join(WEB, 'index.html'), 'utf8')
   .replace('/*LEAFLET_JS*/', () => readFileSync(join(ROOT, 'tools/vendor/leaflet.min.js'), 'utf8'))
   .replace('/*STYLES*/', () => fonts() + readFileSync(join(WEB, 'styles.css'), 'utf8'))
   .replace('/*SHELL_JS*/', () => readFileSync(join(WEB, 'shell.js'), 'utf8'))
-  .replace('/*APP_JS*/', () => readFileSync(join(WEB, 'app.js'), 'utf8'));
+  .replace('/*APP_JS*/', () => readFileSync(join(ROOT, 'tools/airportTz.js'), 'utf8').replace(/^\/\/.*\n/gm, '').replace('export default ', 'const AIRPORT_TZ = ') + '\n' + readFileSync(join(WEB, 'app.js'), 'utf8'));
 for (const m of ['/*LEAFLET_CSS*/', '/*LEAFLET_JS*/', '/*STYLES*/', '/*SHELL_JS*/', '/*APP_JS*/']) if (html.includes(m)) throw new Error('placeholder left: ' + m);
 
 rmSync(DIST, { recursive: true, force: true }); mkdirSync(DIST, { recursive: true });

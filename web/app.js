@@ -1247,6 +1247,22 @@ function exportKML() {
   saveFile(slug() + '.kml', 'application/vnd.google-earth.kml+xml', `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(TRIP.title)}</name>${folders}${saved ? `<Folder><name>Places to visit</name>${saved}</Folder>` : ''}</Document></kml>`);
   toast('Import this file at google.com/mymaps');
 }
+/* When a stop's time happens: a flight's in its departure airport's zone (flight times are local there, wherever the
+   trip is), anything else in the stop's or the trip's zone (else the device's). */
+const AZ = new Map(); for (let i = 0; i < AIRPORT_TZ.codes.length; i += 5) AZ.set(AIRPORT_TZ.codes.slice(i, i + 3), AIRPORT_TZ.zones[parseInt(AIRPORT_TZ.codes.slice(i + 3, i + 5), 36)]);
+function zonedTime(date, hh, mm, zone) {
+  try {
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const off = t => { const p = Object.fromEntries(f.formatToParts(t).map(x => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute) - Math.floor(t / 6e4) * 6e4; };
+    const [y, mo, d] = date.split('-').map(Number), wall = Date.UTC(y, mo - 1, d, +hh, +mm);
+    let t = wall - off(wall); t = wall - off(t); return t;
+  } catch { return NaN; }
+}
+function stopMoment(date, s, hh, mm) {
+  const dep = s.type === 'flight' && /\b([A-Z]{3})\s*(?:→|->|–|-)\s*[A-Z]{3}\b/.exec(s.title || '')?.[1], z = dep && AZ.get(dep);
+  const t = z ? zonedTime(date, hh, mm, z) : NaN;
+  return isFinite(t) ? t : new Date(`${date}T${String(hh).padStart(2, '0')}:${mm}:00${s.tz || TRIP.tz || ''}`).getTime();
+}
 function buildReminders() {
   const lead = { flight: 180, transfer: 60, car: 60, safari: 60, activity: 60, garden: 60, food: 60, lodging: 0, place: 30, idea: 30 }, out = [];
   TRIP.days.forEach((d, di) => dayStops(di).forEach(s => {
@@ -1254,7 +1270,7 @@ function buildReminders() {
     const m = /^~?(\d{1,2})[:h](\d{2})/.exec(s.time || ''); if (!m) return;
     if (s.type === 'lodging' && !/check in/i.test(s.title)) return;
     if (s.type === 'flight' && !/→/.test(s.title)) return;
-    const at = new Date(`${d.date}T${m[1].padStart(2, '0')}:${m[2]}:00${s.tz || TRIP.tz || ''}`).getTime() - lead[s.type] * 6e4;
+    const at = stopMoment(d.date, s, m[1], m[2]) - lead[s.type] * 6e4;
     if (!(at > now())) return;
     const when = s.type === 'flight' ? 'Departs in 3 hours' : s.type === 'lodging' ? 'Check-in is open' : lead[s.type] >= 60 ? 'Starts in 1 hour' : 'Coming up';
     out.push({ id: `${TRIP_ID}:${d.date}:${s.key}`, at, title: s.title.replace(/^Check in · /, ''), body: `${when} · ${s.time}${s.note ? ' · ' + s.note.slice(0, 90) : ''}` });
